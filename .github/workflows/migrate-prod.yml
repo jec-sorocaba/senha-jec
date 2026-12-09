@@ -26,16 +26,23 @@ jobs:
           PY
           )
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
-          HOST="db.${REF}.supabase.co"
-          # GitHub Actions às vezes só falha em IPv6; força A/IPv4.
-          HOSTADDR=$(dig +short A "$HOST" | head -n1)
-          if [ -z "$HOSTADDR" ]; then
-            echo "Não resolveu IPv4 de $HOST"
+          # Host direto db.* costuma ser só IPv6; pooler Session Mode tem IPv4.
+          CONN=""
+          for REGION in us-east-2 us-east-1 sa-east-1 us-west-1 us-west-2 eu-west-1; do
+            HOST="aws-0-${REGION}.pooler.supabase.com"
+            HOSTADDR=$(dig +short A "$HOST" | head -n1 || true)
+            [ -n "$HOSTADDR" ] || continue
+            CAND="host=$HOST hostaddr=$HOSTADDR port=5432 dbname=postgres user=postgres.${REF} sslmode=require"
+            echo "Tentando pooler $HOST ($HOSTADDR) ..."
+            if psql "$CAND" -v ON_ERROR_STOP=1 -c 'select current_database(), now();'; then
+              CONN="$CAND"
+              break
+            fi
+          done
+          if [ -z "$CONN" ]; then
+            echo "Não conectou em nenhum pooler Supabase."
             exit 1
           fi
-          CONN="host=$HOST hostaddr=$HOSTADDR port=5432 dbname=postgres user=postgres sslmode=require"
-          echo "Conectando em $HOST ($HOSTADDR) ..."
-          psql "$CONN" -v ON_ERROR_STOP=1 -c 'select current_database(), now();'
           for f in \
             supabase/migrations/20261207180000_finalizar_conta_atendido.sql \
             supabase/migrations/20261207190000_obs_historico.sql \
