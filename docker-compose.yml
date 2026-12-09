@@ -1,0 +1,46 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: senha-jec-db
+    environment:
+      POSTGRES_DB: senha_jec
+      POSTGRES_USER: senha_jec
+      POSTGRES_PASSWORD: senha_jec_dev
+      TZ: America/Sao_Paulo
+    ports:
+      - "5435:5432"
+    volumes:
+      - senha_jec_pg:/var/lib/postgresql/data
+      - ./docker/db/00_roles.sql:/docker-entrypoint-initdb.d/00_roles.sql:ro
+      - ./supabase/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./docker/db/02_seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U senha_jec -d senha_jec"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  app:
+    build: .
+    container_name: senha-jec-app
+    ports:
+      - "8765:8765"
+    environment:
+      LOCAL_DB_HOST: db
+      LOCAL_DB_PORT: "5432"
+      LOCAL_DB_USER: senha_jec
+      LOCAL_DB_PASSWORD: senha_jec_dev
+      LOCAL_DB_NAME: senha_jec
+      LOCAL_BIND: "0.0.0.0"
+      LOCAL_PORT: "8765"
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  senha_jec_pg:

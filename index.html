@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=122">
-  <link rel="stylesheet" href="css/tv.css?v=122">
+  <link rel="stylesheet" href="css/app.css?v=154">
+  <link rel="stylesheet" href="css/tv.css?v=154">
 </head>
 <body>
   <div id="setup" class="overlay hidden">
@@ -38,7 +38,7 @@
   <div id="login" class="overlay hidden">
     <div class="login-card">
       <div class="login-body">
-        <img class="logo-login" src="img/logo-login.png?v=122" alt="Senha JEC">
+        <img class="logo-login" src="img/logo-login.png?v=124" alt="Senha JEC">
         <form id="form-login">
           <div class="campo-login">
             <span class="lab-linha">
@@ -77,8 +77,8 @@
     <div class="faixa" aria-hidden="true"></div>
     <header class="top">
       <button type="button" class="brand" id="btn-home" aria-label="Ir para Senha geral">
-        <img class="logo-top logo-top-web" src="img/logo-topbar.png?v=122" alt="">
-        <img class="logo-top logo-top-cel" src="img/simbolo-rolo.png?v=122" alt="">
+        <img class="logo-top logo-top-web" src="img/logo-topbar.png?v=124" alt="">
+        <img class="logo-top logo-top-cel" src="img/simbolo-rolo.png?v=124" alt="">
       </button>
       <div class="top-actions hidden">
         <div id="quem" class="quem"></div>
@@ -103,12 +103,15 @@
         </label>
       </div>
     </header>
-    <nav id="tabs" class="tabs"></nav>
+    <div class="tabs-bar">
+      <nav id="tabs" class="tabs" aria-label="Filas"></nav>
+      <div id="tabs-acoes" class="tabs-acoes"></div>
+    </div>
   </div>
 
   <div class="shell">
   <main id="app" class="app"></main>
-  <p class="disclaimer foot">Sistema de controle de Fila Interna · <a href="https://github.com/dbixpo/senha-jec" target="_blank" rel="noopener noreferrer">dbixpo</a></p>
+  <div class="disclaimer foot" role="contentinfo">Sistema de controle de Fila Interna</div>
   </div>
 
   <div id="pwa-bar" class="pwa-bar hidden" role="status">
@@ -192,8 +195,9 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4"></script>
   <script src="js/config.js"></script>
-  <script src="js/app.js?v=122"></script>
-  <script src="js/tv.js?v=122"></script>
-  <script src="js/pwa.js?v=122"></script>
+  <script src="js/app.js?v=154"></script>
+  <script src="js/tv.js?v=154"></script>
+  <script src="js/chat.js?v=154"></script>
+  <script src="js/pwa.js?v=154"></script>
 </body>
 </html>

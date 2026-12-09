@@ -58,6 +58,9 @@ create table if not exists tipos_atendimento (
   constraint tipos_guiches_ok check (guiches >= 0 and guiches <= 20)
 );
 
+alter table tipos_atendimento add column if not exists chama_tv boolean not null default true;
+update tipos_atendimento set chama_tv = false where codigo = 'geral';
+
 alter table tipos_atendimento add column if not exists codigo text;
 create unique index if not exists tipos_codigo_unico
   on tipos_atendimento (codigo)
@@ -98,6 +101,7 @@ insert into configuracoes (chave, valor) values
   ('ordem_chamada', 'proporcao'),
   ('ordem_normais', '2'),
   ('ordem_preferenciais', '1'),
+  ('filas_unidas', 'T,C'),
   ('ordem_comecar_pref', 'nao'),
   ('voz_script', '[{"id":"requisitante","on":true},{"id":"senha","on":true},{"id":"local","on":true},{"id":"guiche","on":true},{"id":"atendente","on":false}]'),
   ('dispenser_modo', 'nenhum'),
@@ -134,13 +138,17 @@ create table if not exists senhas (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   nao_respondeu integer not null default 0,
+  dispensado boolean not null default false,
   constraint senhas_numero_por_dia unique (data, numero, preferencial),
-  constraint senhas_observacao_len check (char_length(observacao) <= 200)
+  constraint senhas_observacao_len check (char_length(observacao) <= 8000)
 );
+
+alter table senhas add column if not exists dispensado boolean not null default false;
+alter table operadores add column if not exists online_em timestamptz;
 
 alter table senhas add column if not exists observacao text not null default '';
 alter table senhas drop constraint if exists senhas_observacao_len;
-alter table senhas add constraint senhas_observacao_len check (char_length(observacao) <= 200);
+alter table senhas add constraint senhas_observacao_len check (char_length(observacao) <= 8000);
 
 create index if not exists senhas_dia_status_idx on senhas (data, status);
 create index if not exists senhas_dia_setor_idx on senhas (data, setor_id, status);
@@ -811,7 +819,8 @@ declare
   destino uuid;
   origem_nome text;
   destino_nome text;
-  obs text;
+  obs_nova text;
+  obs_hist text;
 begin
   if p_operador is null then
     return json_build_object('ok', false, 'motivo', 'sem_operador');
@@ -839,7 +848,8 @@ begin
     return json_build_object('ok', false, 'motivo', 'nao_e_sua');
   end if;
 
-  obs := left(trim(coalesce(p_observacao, alvo.observacao, '')), 200);
+  obs_nova := nullif(left(trim(coalesce(p_observacao, '')), 200), '');
+  obs_hist := coalesce(alvo.observacao, '');
   destino := coalesce(p_tipo_id, alvo.tipo_id);
 
   if destino is distinct from alvo.tipo_id then
@@ -855,7 +865,7 @@ begin
       alvo.tipo_id,
       p_operador,
       'Encaminhado de ' || coalesce(origem_nome, '?') || ' para ' || destino_nome
-        || case when obs <> '' then ' · ' || obs else '' end
+        || case when obs_nova is not null then ' · ' || obs_nova else '' end
     );
 
     update senhas
@@ -866,7 +876,7 @@ begin
         hora_fim = null,
         hora_encaminhamento = timezone('utc', now()),
         atendido_por = null,
-        observacao = obs,
+        observacao = obs_hist,
         updated_by = p_operador
     where id = p_id
     returning * into alvo;
@@ -877,7 +887,8 @@ begin
   update senhas
   set status = 'resolvido',
       hora_fim = timezone('utc', now()),
-      observacao = obs,
+      atendido_por = p_operador,
+      observacao = obs_hist,
       updated_by = p_operador
   where id = p_id
   returning * into alvo;
@@ -934,8 +945,6 @@ as $$
 declare
   alvo senhas%rowtype;
   eh_admin boolean;
-  escolhida uuid;
-  proxima json;
 begin
   if p_operador is null then
     return json_build_object('ok', false, 'motivo', 'sem_operador');
@@ -977,27 +986,25 @@ begin
   where id = p_id
   returning * into alvo;
 
-  escolhida := proxima_da_fila(alvo.tipo_id, alvo.data, p_id);
-
-  if escolhida is null then
-    return json_build_object('ok', true, 'pulada', row_to_json(alvo), 'proxima', json_build_object('ok', false, 'motivo', 'fila_vazia'));
-  end if;
-
-  proxima := chamar_senha(escolhida, p_operador, null);
-  return json_build_object('ok', true, 'pulada', row_to_json(alvo), 'proxima', proxima);
+  return json_build_object('ok', true, 'senha', row_to_json(alvo));
 end;
 $$;
 
-grant execute on function login_operador(text, text) to anon, authenticated;
-grant execute on function criar_operador(text, text, text, text) to anon, authenticated;
-grant execute on function definir_senha_operador(uuid, text) to anon, authenticated;
-grant execute on function chamar_senha(uuid, uuid, timestamptz) to anon, authenticated;
-grant execute on function proxima_da_fila(uuid, date, uuid) to anon, authenticated;
-grant execute on function reservar_numero(boolean) to anon, authenticated;
-grant execute on function chamar_proxima(uuid, uuid, date) to anon, authenticated;
-grant execute on function finalizar_senha(uuid, uuid, uuid, text) to anon, authenticated;
-grant execute on function liberar_senha(uuid, uuid) to anon, authenticated;
-grant execute on function nao_respondeu_senha(uuid, uuid) to anon, authenticated;
+do $$ begin
+  grant execute on function login_operador(text, text) to anon, authenticated;
+  grant execute on function criar_operador(text, text, text, text) to anon, authenticated;
+  grant execute on function definir_senha_operador(uuid, text) to anon, authenticated;
+  grant execute on function chamar_senha(uuid, uuid, timestamptz, integer) to anon, authenticated;
+  grant execute on function proxima_da_fila(uuid, date, uuid) to anon, authenticated;
+  grant execute on function reservar_numero(boolean) to anon, authenticated;
+  grant execute on function chamar_proxima(uuid, uuid, date, integer) to anon, authenticated;
+  grant execute on function finalizar_senha(uuid, uuid, uuid, text) to anon, authenticated;
+  grant execute on function liberar_senha(uuid, uuid) to anon, authenticated;
+  grant execute on function nao_respondeu_senha(uuid, uuid) to anon, authenticated;
+exception
+  when undefined_function then null;
+  when undefined_object then null;
+end $$;
 
 alter table setores enable row level security;
 alter table senhas enable row level security;

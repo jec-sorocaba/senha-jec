@@ -1,0 +1,13 @@
+Vídeos de fundo da TV (loops de natureza)
+Licença: Mixkit Stock Video Free License — uso livre no projeto.
+Fonte: https://mixkit.co/
+
+Arquivos (720p):
+01-cachoeira-floresta.mp4  → mixkit id 2213  (waterfall in forest)
+02-lago-cachoeira.mp4      → mixkit id 13975 (lake and waterfall in the woods)
+03-cabana-neve.mp4         → mixkit id 3310  (snowy forest / cabin)
+04-riacho-floresta.mp4     → mixkit id 529   (forest stream in the sunlight)
+05-floresta-cabanas.mp4    → mixkit id 2788  (aerial forest with cabins)
+
+A TV reveza um arquivo a cada 40 minutos (relógio do aparelho).
+Cada clipe fica em loop até a troca.

@@ -16,6 +16,24 @@ body.tela-tv .app {
   height: 100%;
 }
 
+.tv-som-aviso {
+  position: absolute;
+  top: calc(var(--tv-top) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 18px;
+  background: #f5c500;
+  color: #0d3b5e;
+  font-weight: 800;
+  font-size: 15px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.tv-som-aviso.hidden { display: none; }
+
 .tv-shell {
   position: relative;
   flex: 1;
@@ -44,10 +62,12 @@ body.tela-tv .app {
   z-index: 0;
 }
 .tv-video iframe,
-#tv-yt {
+#tv-yt,
+.tv-local-video {
   width: 100%;
   height: 100%;
   border: 0;
+  object-fit: cover;
 }
 
 .tv-velo {
@@ -201,6 +221,16 @@ body.tela-tv .app {
   55% { transform: scale(1.04); }
   100% { transform: scale(1); opacity: 1; }
 }
+.tv-nome {
+  margin: 10px 0 0;
+  font-size: clamp(1.05rem, 2.4vw + 0.8vh, 2.5rem);
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  max-width: 22ch;
+  overflow-wrap: anywhere;
+}
+.tv-nome.hidden { display: none; }
 .tv-local {
   margin: 12px 0 0;
   font-size: clamp(1rem, 2.2vw + 1.2vh, 2.6rem);
@@ -594,6 +624,9 @@ body.tela-tv .app {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.tv-mostrar-nome {
+  margin-top: 12px;
 }
 .tv-seg-linha {
   display: flex;

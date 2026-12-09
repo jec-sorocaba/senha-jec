@@ -2,10 +2,13 @@
 
 Uso: python tools/servidor_local.py
 Abre http://127.0.0.1:8765/
+
+No Docker: variáveis LOCAL_DB_* / LOCAL_BIND / LOCAL_PORT (ou manutencao.env).
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -15,6 +18,15 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / "manutencao.env"
+ENV_KEYS = (
+    "LOCAL_DB_HOST",
+    "LOCAL_DB_PORT",
+    "LOCAL_DB_USER",
+    "LOCAL_DB_PASSWORD",
+    "LOCAL_DB_NAME",
+    "LOCAL_BIND",
+    "LOCAL_PORT",
+)
 TABELAS = {
     "setores",
     "operadores",
@@ -25,6 +37,7 @@ TABELAS = {
     "configuracoes",
     "painel_chamadas",
     "painel_imagens",
+    "chat_mensagens",
 }
 FUNCOES = {
     "login_operador",
@@ -53,12 +66,16 @@ OPS = {
 
 def load_env(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip()
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    for k in ENV_KEYS:
+        if os.environ.get(k):
+            env[k] = os.environ[k]
     return env
 
 
@@ -319,5 +336,7 @@ def estatico(caminho):
 
 
 if __name__ == "__main__":
-    print("Senha JEC local em http://127.0.0.1:8765/")
-    app.run(host="127.0.0.1", port=8765, debug=False)
+    host = ENV.get("LOCAL_BIND", "127.0.0.1")
+    port = int(ENV.get("LOCAL_PORT", "8765"))
+    print(f"Senha JEC local em http://{host}:{port}/")
+    app.run(host=host, port=port, debug=False)

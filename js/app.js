@@ -19,16 +19,19 @@ const REL_VISTAS = [
 ];
 let relVista = "painel";
 let canal = null;
+let pollLocalTimer = 0;
 let verTudo = false;
 let enviandoChegada = false;
 let rascunhoChegada = {
   chamado: false,
   horaIso: null,
   numero: null,
+  preferencial: false,
   preferencialTipo: "",
   nome: "",
   tipoId: "",
   processo: "",
+  observacao: "",
 };
 let dashFiltro = { tipo: "", status: "todos", pref: "todos", pessoa: "" };
 let relFiltro = { senha: "", nome: "", tipo: "", status: "todos", pref: "todos", pessoa: "" };
@@ -64,6 +67,7 @@ let configuracoes = {
   ordem_preferenciais: "1",
   ordem_comecar_pref: "nao",
   voz_script: "",
+  filas_unidas: "",
   dispenser_modo: DISPENSER_NENHUM,
   dispenser_proxima: "1",
   dispenser_proxima_comum: "1",
@@ -74,7 +78,7 @@ let cfgFeedback = "";
 
 const GUICHE_KEY = "senha-jec-guiche";
 const VOZ_CAMPOS = [
-  { id: "requisitante", nome: "Requisitante" },
+  { id: "requisitante", nome: "Nome da munícipe" },
   { id: "senha", nome: "Senha" },
   { id: "local", nome: "Local de atendimento", detalhe: true },
   { id: "guiche", nome: "Guichê" },
@@ -551,9 +555,9 @@ function htmlGuicheTipo(tipo) {
       return `<option value="${n}" ${atual === n ? "selected" : ""}>Guichê ${n}</option>`;
     })
   );
-  return `<label class="guiche-sel">
+  return `<label class="guiche-sel${!atual ? " vazio" : ""}" id="guiche-sel">
     <span>Seu guichê</span>
-    <select id="tipo-guiche" data-tipo="${escapar(tipo.id)}">${opts.join("")}</select>
+    <select id="tipo-guiche" data-tipo="${escapar(tipo.id)}" aria-invalid="${atual ? "false" : "true"}">${opts.join("")}</select>
   </label>`;
 }
 
@@ -561,12 +565,26 @@ function chamarPrecisaGuiche(tipo) {
   return guichesDoTipo(tipo) > 0 && !guicheAtualDoTipo(tipo);
 }
 
+function piscarCampoGuiche() {
+  const sel = document.getElementById("guiche-sel") || document.querySelector(".guiche-sel");
+  const select = document.getElementById("tipo-guiche");
+  if (!sel) return;
+  sel.classList.remove("pisca-guiche");
+  void sel.offsetWidth;
+  sel.classList.add("vazio", "pisca-guiche");
+  try {
+    select?.focus({ preventScroll: true });
+  } catch {
+    select?.focus();
+  }
+  sel.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  window.clearTimeout(piscarCampoGuiche._t);
+  piscarCampoGuiche._t = window.setTimeout(() => sel.classList.remove("pisca-guiche"), 900);
+}
+
 function garantirGuiche(tipo) {
   if (!chamarPrecisaGuiche(tipo)) return true;
-  abrirAviso({
-    titulo: "Escolha o guichê",
-    texto: "Antes de chamar, escolhe o guichê deste atendimento.",
-  });
+  piscarCampoGuiche();
   return false;
 }
 
@@ -773,37 +791,108 @@ function prefTipo(id) {
 }
 
 function rascunhoEhPref() {
-  return !!rascunhoChegada.preferencialTipo;
+  return !!rascunhoChegada.preferencial || !!rascunhoChegada.preferencialTipo;
 }
 
-function iconePref(id, extra = "") {
+function iconePref(id, extra = "", preferencial = false) {
+  // Preferencial único: badge "P". O PNG antigo era a colagem dos 6 motivos e fica ilegível.
+  if (preferencial || id === "preferencial") {
+    return `<span class="pref-badge ${extra}" title="Preferencial">P</span>`;
+  }
   const p = prefTipo(id);
-  if (!p) return "";
-  return `<img class="pref-ico ${extra}" src="img/pref/${p.id}.png" alt="${escapar(p.nome)}" title="${escapar(p.nome)}" width="22" height="22">`;
+  if (p) {
+    return `<img class="pref-ico ${extra}" src="img/pref/${p.id}.png" alt="${escapar(p.nome)}" title="${escapar(p.nome)}" width="22" height="22">`;
+  }
+  return "";
+}
+
+function iconePrefSenha(senha, extra = "") {
+  if (!senha?.preferencial) return "";
+  // Novos registros: só P. Antigos com tipo específico: mantém o ícone do motivo.
+  if (senha.preferencial_tipo && prefTipo(senha.preferencial_tipo)) {
+    return iconePref(senha.preferencial_tipo, extra, false);
+  }
+  return `<span class="pref-badge ${extra}" title="Preferencial">P</span>`;
 }
 
 function botoesPrefForm() {
   const travarPref = rascunhoChegada.chamado && dispenserModo() === DISPENSER_SEPARADO;
-  return `<div class="pref-tipos" role="group" aria-label="Preferencial">
-    ${PREF_TIPOS.map((p) => {
-      const on = rascunhoChegada.preferencialTipo === p.id;
-      return `<button type="button" class="btn-pref${p.id === "autismo" ? " colorido" : ""}${on ? " on" : ""}" data-pref="${p.id}" data-tip="${escapar(p.nome)}" title="${escapar(p.nome)}" aria-pressed="${on ? "true" : "false"}" aria-label="${escapar(p.nome)}" ${travarPref ? "disabled" : ""}>
-        <img src="img/pref/${p.id}.png" alt="">
-      </button>`;
-    }).join("")}
+  const on = rascunhoEhPref();
+  return `<div class="pref-tipos pref-unico" role="group" aria-label="Preferencial">
+    <button type="button" class="btn-pref btn-pref-unico${on ? " on" : ""}" data-pref="preferencial" data-tip="Preferencial" title="Preferencial" aria-pressed="${on ? "true" : "false"}" aria-label="Preferencial" ${travarPref ? "disabled" : ""}>P</button>
   </div>`;
 }
 
 function pintarPrefBotoes() {
   document.querySelectorAll("#form-chegada [data-pref]").forEach((btn) => {
-    const on = btn.getAttribute("data-pref") === rascunhoChegada.preferencialTipo;
+    const on = rascunhoEhPref();
     btn.classList.toggle("on", on);
     btn.setAttribute("aria-pressed", on ? "true" : "false");
   });
 }
 
+function filasUnidasSiglas() {
+  const raw = String(configuracoes.filas_unidas || cfgRascunho?.filas_unidas || "").trim();
+  if (!raw) return [];
+  return raw.split(/[,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+}
+
+function tiposFilaUnida() {
+  const siglas = new Set(filasUnidasSiglas());
+  if (siglas.size < 2) return [];
+  return tiposFila().filter((t) => siglas.has(String(t.sigla || "").toUpperCase()));
+}
+
+function idsFilaUnida() {
+  return new Set(tiposFilaUnida().map((t) => t.id));
+}
+
+function tipoEstaUnificado(tipoOuId) {
+  const id = typeof tipoOuId === "object" ? tipoOuId?.id : tipoOuId;
+  return !!(id && idsFilaUnida().has(id));
+}
+
+function listaDoTipoOuUnificada(tipo) {
+  if (tipoEstaUnificado(tipo)) {
+    const ids = idsFilaUnida();
+    return senhas.filter((s) => ids.has(s.tipo_id));
+  }
+  return senhas.filter((s) => s.tipo_id === tipo.id);
+}
+
+function contarFilaTipo(tipoOuId) {
+  const id = typeof tipoOuId === "object" ? tipoOuId?.id : tipoOuId;
+  if (tipoEstaUnificado(id)) {
+    const ids = idsFilaUnida();
+    return senhas.filter((s) => ids.has(s.tipo_id) && estaNaFila(s)).length;
+  }
+  return contarTipo(id);
+}
+
+function proximaEsperaUnificada() {
+  const ids = idsFilaUnida();
+  if (ids.size < 2) return null;
+  const universo = senhas.filter((s) => ids.has(s.tipo_id));
+  return ordenarEspera(universo.filter(estaNaFila), universo)[0] || null;
+}
+
+function proximaEsperaDaAba(tipo) {
+  if (tipoEstaUnificado(tipo)) return proximaEsperaUnificada();
+  return proximaEsperaDoTipo(tipo.id);
+}
+
 function estaFinalizada(s) {
   return s.status === "resolvido" || !!s.hora_fim;
+}
+
+function estaDispensada(s) {
+  return estaFinalizada(s) && !!s.dispensado;
+}
+
+function tipoChamaTv(tipo) {
+  if (!tipo) return false;
+  if (tipo.chama_tv == null) return !ehTipoFixo(tipo);
+  return !!tipo.chama_tv;
 }
 
 function estaEmAtendimento(s) {
@@ -1018,7 +1107,9 @@ async function confirmarVoltarFila(senha) {
 
 async function confirmarForaDeOrdem(senha) {
   if (!senha || !estaNaFila(senha)) return true;
-  const proxima = proximaEsperaDoTipo(senha.tipo_id);
+  const proxima = tipoEstaUnificado(senha.tipo_id)
+    ? proximaEsperaUnificada()
+    : proximaEsperaDoTipo(senha.tipo_id);
   if (!proxima || proxima.id === senha.id) return true;
   return perguntarConfirmacao({
     titulo: "Fora da ordem da fila",
@@ -1033,8 +1124,50 @@ async function confirmarForaDeOrdem(senha) {
 
 function estaEditando() {
   const el = document.activeElement;
-  if (!el || !el.matches("input, select, textarea")) return false;
-  return !!(el.closest(".planilha-wrap") || el.closest("#form-chegada") || el.closest(".form-atender"));
+  if (!el || el === document.body || el === document.documentElement) return false;
+  // Select de guichê / campos abertos: o polling local redesenha e fecha o dropdown.
+  if (el.matches("input, select, textarea") || el.isContentEditable) {
+    return !!(
+      el.closest("#app")
+      || el.closest(".planilha-wrap")
+      || el.closest("#form-chegada")
+      || el.closest(".form-atender")
+      || el.closest(".guiche-sel")
+      || el.closest("#tabs-acoes")
+      || el.closest(".chat-painel")
+      || el.id === "tipo-guiche"
+    );
+  }
+  return false;
+}
+
+let vistaUi = null;
+function preservarVistaUi() {
+  const wrap = document.querySelector(".planilha-wrap");
+  const app = document.getElementById("app");
+  const shell = document.querySelector(".shell");
+  vistaUi = {
+    wrapTop: wrap?.scrollTop ?? 0,
+    appTop: app?.scrollTop ?? 0,
+    shellTop: shell?.scrollTop ?? 0,
+    winY: window.scrollY || document.documentElement.scrollTop || 0,
+  };
+}
+
+function restaurarVistaUi() {
+  if (!vistaUi) return;
+  const v = vistaUi;
+  vistaUi = null;
+  const aplicar = () => {
+    const wrap = document.querySelector(".planilha-wrap");
+    const app = document.getElementById("app");
+    const shell = document.querySelector(".shell");
+    if (wrap) wrap.scrollTop = v.wrapTop;
+    if (app) app.scrollTop = v.appTop;
+    if (shell) shell.scrollTop = v.shellTop;
+    window.scrollTo(0, v.winY);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(aplicar));
 }
 
 async function conectar() {
@@ -1127,8 +1260,8 @@ async function carregar(opts = {}) {
     soFila
       ? Promise.resolve({ data: operadores, error: null })
       : sb.from("operadores").select(ehAdmin()
-        ? "id, usuario, nome, papel, ativo, ultimo_acesso, created_at, updated_at"
-        : "id, nome").order("nome"),
+        ? "id, usuario, nome, papel, ativo, ultimo_acesso, online_em, created_at, updated_at"
+        : "id, nome, online_em, ativo").order("nome"),
     soFila
       ? Promise.resolve({
         data: Object.entries(configuracoes).map(([chave, valor]) => ({ chave, valor: String(valor ?? "") })),
@@ -1161,7 +1294,11 @@ async function carregar(opts = {}) {
     senhasLev = senhas;
     chamadasLev = chamadas;
   }
-  if (!estaEditando() && !ehTv()) desenhar();
+  if (!estaEditando() && !ehTv()) {
+    preservarVistaUi();
+    desenhar();
+    restaurarVistaUi();
+  }
 }
 
 function aplicarConfiguracoes(rows) {
@@ -1189,6 +1326,7 @@ function aplicarConfiguracoes(rows) {
   configuracoes.dispenser_proxima_comum = String(mapa.dispenser_proxima_comum || configuracoes.dispenser_proxima_comum || "1");
   configuracoes.dispenser_proxima_pref = String(mapa.dispenser_proxima_pref || configuracoes.dispenser_proxima_pref || "1");
   configuracoes.voz_script = mapa.voz_script || configuracoes.voz_script || JSON.stringify(VOZ_SCRIPT_PADRAO);
+  configuracoes.filas_unidas = String(mapa.filas_unidas ?? configuracoes.filas_unidas ?? "").trim();
 }
 
 function agendarCarregar() {
@@ -1201,12 +1339,38 @@ function mesclarSenha(row) {
   const idx = senhas.findIndex((s) => s.id === row.id);
   const prev = idx >= 0 ? senhas[idx] : {};
   const merged = { ...prev, ...row, chamadas: prev.chamadas || [] };
+  // Garante limpeza ao voltar pra fila (null do banco tem que sobrescrever).
+  if ("atendido_por" in row) merged.atendido_por = row.atendido_por;
+  if ("dispensado" in row) merged.dispensado = row.dispensado;
+  if ("hora_atendimento" in row) merged.hora_atendimento = row.hora_atendimento;
+  if ("hora_inicio" in row) merged.hora_inicio = row.hora_inicio;
+  if ("hora_fim" in row) merged.hora_fim = row.hora_fim;
+  if ("status" in row) merged.status = row.status;
   if (idx >= 0) senhas[idx] = merged;
   else senhas.push(merged);
 }
 
+function urlLocal(url) {
+  try {
+    const u = new URL(url || "");
+    return u.hostname === "127.0.0.1" || u.hostname === "localhost";
+  } catch {
+    return false;
+  }
+}
+
 function escutar() {
-  if (canal) sb.removeChannel(canal);
+  if (canal) {
+    sb.removeChannel(canal);
+    canal = null;
+  }
+  clearInterval(pollLocalTimer);
+  pollLocalTimer = 0;
+  // Docker/local não tem Realtime do Supabase — polling curto.
+  if (urlLocal(sb?.supabaseUrl || window.FILA_CONFIG?.supabaseUrl)) {
+    pollLocalTimer = setInterval(() => carregar({ soFila: true }), 2500);
+    return;
+  }
   canal = sb
     .channel("senha-jec-ao-vivo")
     .on("postgres_changes", { event: "*", schema: "public", table: "senhas" }, () => agendarCarregar())
@@ -1220,12 +1384,42 @@ function contarTipo(tipoId) {
   return senhas.filter((s) => s.tipo_id === tipoId && estaNaFila(s)).length;
 }
 
+function htmlAbasFerramentas() {
+  if (ehRelatorio() || ehTv() || !sessao) return "";
+  if (aba === "geral") {
+    return `${htmlGuicheTipo(tipoGeral())}${barraFiltro()}`;
+  }
+  if (!String(aba || "").startsWith("tipo-")) return "";
+  const tipo = tipos.find((t) => t.id === aba.slice(5));
+  if (!tipo || ehTipoFixo(tipo)) return "";
+  const unida = tipoEstaUnificado(tipo);
+  const proxima = ehHoje() ? proximaEsperaDaAba(tipo) : null;
+  const tipoGuiche = proxima && unida ? (tipoDe(proxima.tipo_id) || tipo) : tipo;
+  return `${htmlGuicheTipo(tipoGuiche)}${barraFiltro()}`;
+}
+
+function ligarAbasFerramentas() {
+  document.getElementById("tipo-guiche")?.addEventListener("change", (ev) => {
+    const sel = ev.target;
+    const tipoId = sel.getAttribute("data-tipo");
+    const tipo = tipoId ? tipoDe(tipoId) : (aba === "geral" ? tipoGeral() : null);
+    if (!tipo) return;
+    const n = parseInt(sel.value, 10);
+    salvarGuicheTipo(tipo.id, Number.isFinite(n) && n > 0 ? n : 0);
+    preservarVistaUi();
+    desenhar();
+    restaurarVistaUi();
+  });
+}
+
 function desenharAbas() {
   aplicarModoTela();
   sincronizarHash();
   const nav = document.getElementById("tabs");
+  const acoes = document.getElementById("tabs-acoes");
   if (ehRelatorio() || ehTv()) {
-    nav.innerHTML = "";
+    if (nav) nav.innerHTML = "";
+    if (acoes) acoes.innerHTML = "";
     aplicarTopoSessao();
     return;
   }
@@ -1239,21 +1433,25 @@ function desenharAbas() {
       id: "tipo-" + t.id,
       label: t.nome,
       curto: t.sigla,
-      count: contarTipo(t.id),
+      count: contarFilaTipo(t),
       cor: t.cor,
     }))
   );
-  nav.innerHTML = abas
-    .map(
-      (item) =>
-        `<button type="button" class="tab ${item.id === aba ? "active" : ""}" data-aba="${item.id}">
-          ${item.cor ? `<span class="tab-dot" style="background:${escapar(item.cor)}"></span>` : ""}
-          <span class="tab-lab-wide">${escapar(item.label)}</span>
-          <span class="tab-lab-narrow">${escapar(item.curto || item.label)}</span>
-          <span class="count">${item.count}</span>
-        </button>`
-    )
-    .join("");
+  if (nav) {
+    nav.innerHTML = abas
+      .map(
+        (item) =>
+          `<button type="button" class="tab ${item.id === aba ? "active" : ""}" data-aba="${item.id}">
+            ${item.cor ? `<span class="tab-dot" style="background:${escapar(item.cor)}"></span>` : ""}
+            <span class="tab-lab-wide">${escapar(item.label)}</span>
+            <span class="tab-lab-narrow">${escapar(item.curto || item.label)}</span>
+            <span class="count">${item.count}</span>
+          </button>`
+      )
+      .join("");
+  }
+  if (acoes) acoes.innerHTML = htmlAbasFerramentas();
+  ligarAbasFerramentas();
   aplicarTopoSessao();
 }
 
@@ -1303,7 +1501,8 @@ function linhasDicaAtendimento(senha) {
 
 function htmlHistorico(senha) {
   const lista = senha.chamadas || [];
-  const quando = hora(senha.hora_atendimento);
+  const ultima = lista.length ? lista[lista.length - 1] : null;
+  const quando = hora(senha.hora_atendimento) || hora(ultima?.chamado_em);
   const dica = linhasDicaAtendimento(senha);
   const extra = lista.length > 1 ? `<span class="chip pref">${lista.length}x</span>` : "";
   return `<span class="hist-chamadas">${htmlHoraDica(quando || "—", dica)}${extra}</span>`;
@@ -1320,13 +1519,20 @@ function botoesAcaoTipo(senha, tipoDestinoId) {
   if (minha) {
     const encaminha = tipoDestinoId && tipoDestinoId !== senha.tipo_id;
     const travaGuiche = chamarPrecisaGuiche(tipoDaAba());
-    return `<button type="button" class="btn ok small" data-acao="finalizar-senha" data-id="${senha.id}">${encaminha ? "Encaminhar" : "Finalizar"}</button>
+    if (encaminha) {
+      return `<button type="button" class="btn ok small" data-acao="finalizar-senha" data-id="${senha.id}">Encaminhar</button>
       <button type="button" class="btn stamp small" data-acao="nao-respondeu" data-id="${senha.id}"><span class="lab-wide">Não respondeu</span><span class="lab-narrow">Não veio</span></button>
-      <button type="button" class="btn ghost small btn-rechamada" data-acao="chamar-senha" data-id="${senha.id}" ${travaGuiche ? "disabled title=\"Escolha o guichê\"" : ""}>Chamar de novo</button>
+      <button type="button" class="btn ghost small btn-rechamada" data-acao="chamar-senha" data-id="${senha.id}" ${travaGuiche ? "disabled title=\"Escolha o guichê\" data-trava-guiche=\"1\"" : ""}>Chamar de novo</button>
+      <button type="button" class="btn ghost small" data-acao="liberar-senha" data-id="${senha.id}">Cancelar</button>`;
+    }
+    return `<button type="button" class="btn ok small" data-acao="finalizar-senha" data-id="${senha.id}">Finalizar</button>
+      <button type="button" class="btn ghost small" data-acao="dispensar-senha" data-id="${senha.id}">Dispensado</button>
+      <button type="button" class="btn stamp small" data-acao="nao-respondeu" data-id="${senha.id}"><span class="lab-wide">Não respondeu</span><span class="lab-narrow">Não veio</span></button>
+      <button type="button" class="btn ghost small btn-rechamada" data-acao="chamar-senha" data-id="${senha.id}" ${travaGuiche ? "disabled title=\"Escolha o guichê\" data-trava-guiche=\"1\"" : ""}>Chamar de novo</button>
       <button type="button" class="btn ghost small" data-acao="liberar-senha" data-id="${senha.id}">Cancelar</button>`;
   }
   const travaGuiche = chamarPrecisaGuiche(tipoDaAba());
-  return `<button type="button" class="btn primary small" data-acao="chamar-senha" data-id="${senha.id}" ${travaGuiche ? "disabled title=\"Escolha o guichê\"" : ""}>Chamar</button>`;
+  return `<button type="button" class="btn primary small" data-acao="chamar-senha" data-id="${senha.id}" ${travaGuiche ? "disabled title=\"Escolha o guichê\" data-trava-guiche=\"1\"" : ""}>Chamar</button>`;
 }
 
 function checksTipoAtender(senha) {
@@ -1349,20 +1555,149 @@ function pintarBotaoAtender(form) {
   if (btn) btn.textContent = destino && destino !== origem ? "Encaminhar" : "Finalizar";
 }
 
-function htmlObservacao(texto) {
+function localObsAtual(senha) {
+  if (aba === "geral") return "Senha geral";
+  if (aba?.startsWith("tipo-")) {
+    const t = tipos.find((x) => x.id === aba.slice(5));
+    if (t?.nome) return t.nome;
+  }
+  const t = tipoDe(senha?.tipo_id);
+  return t?.nome || "Atendimento";
+}
+
+function lerObsHistorico(bruto) {
+  const raw = String(bruto || "").trim();
+  if (!raw) return [];
+  if (raw.startsWith("[")) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return arr
+          .map((x) => ({
+            em: x?.em || x?.created_at || "",
+            por: x?.por || x?.operador_id || "",
+            quem: String(x?.quem || x?.nome || "").trim(),
+            local: String(x?.local || x?.tipo || "").trim(),
+            texto: String(x?.texto || x?.obs || "").trim(),
+          }))
+          .filter((x) => x.texto);
+      }
+    } catch {
+      /* texto antigo */
+    }
+  }
+  return [{ em: "", por: "", quem: "", local: "", texto: raw }];
+}
+
+function gravarObsHistorico(lista) {
+  return JSON.stringify(
+    (lista || [])
+      .map((x) => ({
+        em: x.em || new Date().toISOString(),
+        por: x.por || "",
+        quem: String(x.quem || "").trim(),
+        local: String(x.local || "").trim(),
+        texto: String(x.texto || "").trim().slice(0, 200),
+      }))
+      .filter((x) => x.texto)
+      .slice(0, 40)
+  );
+}
+
+function textoObsPlano(bruto) {
+  const lista = lerObsHistorico(bruto);
+  if (!lista.length) return "";
+  return lista
+    .map((o) => {
+      const quando = o.em ? hora(o.em) : "";
+      const quem = o.quem || (o.por ? nomeOperador(o.por) : "");
+      const meta = [quando, quem, o.local].filter(Boolean).join(" · ");
+      return meta ? `${meta}: ${o.texto}` : o.texto;
+    })
+    .join(" | ");
+}
+
+function htmlObsHistorico(lista, { compacto = false } = {}) {
+  if (!lista?.length) return "";
+  const itens = lista
+    .map((o) => {
+      const quando = o.em ? hora(o.em) : "";
+      const quem = o.quem || (o.por ? nomeOperador(o.por) : "") || "—";
+      const meta = [quem, quando, o.local].filter(Boolean);
+      return `<li>
+        <div class="obs-meta"><strong>${escapar(meta[0] || "—")}</strong>${meta.slice(1).map((m) => ` · ${escapar(m)}`).join("")}</div>
+        <div class="obs-texto">${escapar(o.texto)}</div>
+      </li>`;
+    })
+    .join("");
+  return `<ul class="obs-historico${compacto ? " compacto" : ""}">${itens}</ul>`;
+}
+
+function truncarTexto(texto, max = 56) {
   const t = String(texto || "").trim();
-  if (!t) return "";
-  return `<span class="obs-lida">${escapar(t)}</span>`;
+  if (t.length <= max) return t;
+  return `${t.slice(0, Math.max(1, max - 1))}…`;
+}
+
+function linhasDicaObs(lista) {
+  return (lista || [])
+    .map((o) => {
+      const quando = o.em ? hora(o.em) : "";
+      const quem = o.quem || (o.por ? nomeOperador(o.por) : "");
+      const meta = [quando, quem, o.local].filter(Boolean).join(" · ");
+      const texto = String(o.texto || "").trim();
+      if (!texto) return "";
+      return meta ? `${meta}: ${texto}` : texto;
+    })
+    .filter(Boolean);
+}
+
+function htmlObsColuna(bruto) {
+  const lista = lerObsHistorico(bruto);
+  if (!lista.length) return `<span class="hora-lida">—</span>`;
+  const ultima = lista[0];
+  const visto = truncarTexto(ultima.texto, 56) || "—";
+  const dica = linhasDicaObs(lista);
+  const extra = lista.length > 1 ? `<span class="chip pref" title="${lista.length} observações">${lista.length}</span>` : "";
+  return `<span class="hist-obs">${htmlHoraDica(visto, dica)}${extra}</span>`;
+}
+
+function novaEntradaObs(texto, senha) {
+  const t = String(texto || "").trim().slice(0, 200);
+  if (!t || !sessao?.id) return null;
+  return {
+    em: new Date().toISOString(),
+    por: sessao.id,
+    quem: sessao.nome || sessao.usuario || "Operador",
+    local: localObsAtual(senha),
+    texto: t,
+  };
+}
+
+async function acrescentarObservacao(senhaId, texto) {
+  const senha = senhas.find((s) => s.id === senhaId);
+  const entrada = novaEntradaObs(texto, senha);
+  if (!entrada) return null;
+  const lista = lerObsHistorico(senha?.observacao);
+  lista.unshift(entrada);
+  const serial = gravarObsHistorico(lista);
+  const { error } = await sb.from("senhas").update({ observacao: serial, ...carimbo() }).eq("id", senhaId);
+  if (error) {
+    mostrarErro(error.message);
+    return null;
+  }
+  if (senha) senha.observacao = serial;
+  return serial;
 }
 
 function linhaAtender(senha) {
-  const obs = String(senha.observacao || "").slice(0, 200);
+  const hist = lerObsHistorico(senha.observacao);
   return `<tr class="em-atendimento linha-atender">
-    <td colspan="7">
+    <td colspan="9">
       <form class="form-chegada form-atender" data-id="${senha.id}" data-origem="${escapar(senha.tipo_id)}">
         <div class="atender-rotulo">
           <strong class="senha-valor">${escapar(rotuloSenha(senha))}</strong>
-          ${iconePref(senha.preferencial_tipo, "pref-ico-planilha")}
+          ${iconePrefSenha(senha, "pref-ico-planilha")}
           <span class="muted">${escapar(hora(senha.hora_atendimento) || "—")}</span>
         </div>
         <label class="campo campo-nome">Nome
@@ -1375,10 +1710,14 @@ function linhaAtender(senha) {
         <label class="campo campo-processo">Nº processo
           <input type="text" data-campo="processo" data-id="${senha.id}" value="${escapar(senha.processo || "")}" placeholder="Nº processo" autocomplete="off">
         </label>
-        <label class="campo campo-obs">Observação
-          <textarea data-campo="observacao" data-id="${senha.id}" maxlength="200" rows="2" placeholder="O que rolou, o que a próxima fila precisa saber…">${escapar(obs)}</textarea>
-          <span class="obs-conta"><span class="obs-n">${obs.length}</span>/200</span>
-        </label>
+        <div class="campo campo-obs">
+          <span>Observações</span>
+          ${hist.length ? htmlObsHistorico(hist) : `<p class="muted form-dica">Nenhuma observação ainda.</p>`}
+          <label class="obs-nova">Nova observação
+            <textarea data-campo="observacao-nova" data-id="${senha.id}" maxlength="200" rows="2" placeholder="Escreve e sai do campo para salvar no histórico…"></textarea>
+            <span class="obs-conta"><span class="obs-n">0</span>/200</span>
+          </label>
+        </div>
         <div class="chegada-acoes">${botoesAcaoTipo(senha, senha.tipo_id)}</div>
       </form>
     </td>
@@ -1394,10 +1733,12 @@ function linhaSenha(senha, { chamar = false } = {}) {
   if (minha) return linhaAtender(senha);
   const acao = chamar ? `<td class="cel-acao" data-label="Ação">${botoesAcaoTipo(senha)}</td>` : "";
   return `<tr class="${classe} ${senha.preferencial ? "pref" : ""} ${faltou && !finalizada && !emAtend ? "faltou" : ""}">
-    <td class="cel-num col-num" data-label="Senha"><span class="senha-com-ico"><span class="senha-num">${escapar(rotuloSenha(senha))}</span>${iconePref(senha.preferencial_tipo, "pref-ico-planilha")}</span>${faltou ? `<span class="chip ausente">${senha.nao_respondeu}x não resp.</span>` : ""}${emAtend ? `<span class="chip em-atendimento">em atendimento</span>` : ""}</td>
-    <td class="cel-rec" data-label="Recepção">${htmlHoraDica(hora(senha.hora_recepcao) || "—", linhasDicaRecepcao(senha))}</td>
-    <td class="cel-atend" data-label="Atendimento">${htmlHistorico(senha)}</td>
-    <td class="cel-nome" data-label="Nome"><span class="hora-lida">${escapar(senha.nome || "—")}</span>${htmlObservacao(senha.observacao)}</td>
+    <td class="cel-num col-num" data-label="Senha"><span class="senha-com-ico"><span class="senha-num">${escapar(rotuloSenha(senha))}</span>${iconePrefSenha(senha, "pref-ico-planilha")}</span>${faltou ? `<span class="chip ausente">${senha.nao_respondeu}x não resp.</span>` : ""}${emAtend ? `<span class="chip em-atendimento">em atendimento</span>` : ""}</td>
+    <td class="cel-rec" data-label="Recepcionado">${htmlHoraDica(hora(senha.hora_recepcao) || "—", linhasDicaRecepcao(senha))}</td>
+    <td class="cel-atend" data-label="Chamado">${htmlHistorico(senha)}</td>
+    <td class="cel-fim" data-label="Finalizado">${htmlHoraDica(hora(senha.hora_fim) || "—", senha.hora_fim ? [`Finalizado ${hora(senha.hora_fim)}`, senha.atendido_por ? `por ${nomeOperador(senha.atendido_por)}` : ""] : [])}</td>
+    <td class="cel-nome" data-label="Nome"><span class="hora-lida">${escapar(senha.nome || "—")}</span></td>
+    <td class="cel-obs" data-label="Observação">${htmlObsColuna(senha.observacao)}</td>
     <td class="cel-tipo" data-label="Tipo">${badgeTipo(senha)}</td>
     <td class="cel-proc" data-label="Processo"><span class="hora-lida">${escapar(senha.processo || "—")}</span></td>
     ${acao}
@@ -1422,7 +1763,9 @@ function tabelaFila(lista, { chamar = false } = {}) {
         <col class="col-num">
         <col class="col-rec">
         <col class="col-atend">
+        <col class="col-fim">
         <col class="col-nome">
+        <col class="col-obs">
         <col class="col-tipo">
         <col class="col-proc">
         ${chamar ? `<col class="col-acao">` : ""}
@@ -1430,9 +1773,11 @@ function tabelaFila(lista, { chamar = false } = {}) {
       <thead>
         <tr>
           <th>Senha</th>
-          <th>Hora recepção</th>
-          <th>Hora atendimento</th>
+          <th>Recepcionado</th>
+          <th>Chamado</th>
+          <th>Finalizado</th>
           <th>Nome</th>
+          <th>Observação</th>
           <th>Tipo</th>
           <th>Nº processo</th>
           ${chamar ? "<th></th>" : ""}
@@ -1450,7 +1795,6 @@ function ligarFiltro(lista, opts) {
     const dica = document.getElementById("fila-dica");
     if (box) box.innerHTML = tabelaFila(lista, opts);
     if (dica) dica.textContent = verTudo ? "Inclui quem já foi finalizado." : "Só quem ainda está na fila ou em atendimento.";
-    desenharAbas();
   });
 }
 
@@ -1465,36 +1809,48 @@ function legendaTipos() {
   </ul>`;
 }
 
+function autoAlturaObs(el) {
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = `${Math.max(36, el.scrollHeight)}px`;
+}
+
 function telaGeral() {
   const travado = !rascunhoChegada.chamado;
   const geral = tipoGeral();
   const travaGuiche = ehHoje() && geral && chamarPrecisaGuiche(geral);
   const form = ehHoje()
-    ? `<form id="form-chegada" class="form-chegada${travado ? " aguardando-chamada" : ""}">
+    ? `<form id="form-chegada" class="form-chegada compacta${travado ? " aguardando-chamada" : ""}">
         <input type="hidden" id="campo-tipo" value="${escapar(rascunhoChegada.tipoId)}">
         <div class="senha-com-pref">
           <div class="campo campo-senha-num">
             <span>Senha</span>
             <strong id="campo-senha-rotulo" class="senha-valor">${rotuloProxima(rascunhoEhPref())}</strong>
           </div>
-          ${botoesPrefForm()}
         </div>
         <div class="chegada-chamada">
-          <button type="button" class="btn primary" id="btn-chamar-recepcao" ${travaGuiche ? "disabled title=\"Escolha o guichê\"" : ""}><span class="n-passo">1</span>Chamar</button>
+          <button type="button" class="btn primary" id="btn-chamar-recepcao" ${travaGuiche ? "disabled title=\"Escolha o guichê\" data-trava-guiche=\"1\"" : ""}><span class="n-passo">1</span>Chamar</button>
           <div class="campo campo-hora">
-            <span>Hora recepção</span>
+            <span>Recepcionado</span>
             <strong id="campo-hora-rotulo" class="senha-valor senha-hora-dica">${rascunhoChegada.horaIso ? escapar(hora(rascunhoChegada.horaIso)) : "—"}</strong>
           </div>
         </div>
-        <label class="campo campo-nome"><span class="n-passo">2</span>Nome
-          <input id="campo-nome" type="text" placeholder="Nome" required autocomplete="off" ${travado ? "disabled" : ""} value="${escapar(rascunhoChegada.nome)}">
-        </label>
+        <div class="chegada-nome-pref">
+          <label class="campo campo-nome"><span class="n-passo">2</span>Nome
+            <input id="campo-nome" type="text" placeholder="Nome" required autocomplete="off" ${travado ? "disabled" : ""} value="${escapar(rascunhoChegada.nome)}">
+          </label>
+          ${botoesPrefForm()}
+        </div>
         <fieldset class="campo campo-tipos">
           <legend>Tipo</legend>
           <div class="tipo-checks">${checksTipoForm()}</div>
         </fieldset>
         <label class="campo campo-processo">Nº processo
           <input id="campo-processo" type="text" placeholder="Nº processo" autocomplete="off" ${travado ? "disabled" : ""} value="${escapar(rascunhoChegada.processo)}">
+        </label>
+        <label class="campo campo-obs">Observação
+          <textarea id="campo-obs" class="obs-auto" maxlength="200" rows="1" placeholder="Observação (opcional)…" ${travado ? "disabled" : ""}>${escapar(rascunhoChegada.observacao || "")}</textarea>
+          <span class="obs-conta"><span class="obs-n">${String(rascunhoChegada.observacao || "").length}</span>/200</span>
         </label>
         <div class="chegada-acoes">
           <button class="btn primary form-submit" id="btn-registrar" type="submit" ${travado ? "disabled" : ""}><span class="n-passo">3</span>Registrar</button>
@@ -1505,52 +1861,29 @@ function telaGeral() {
     : `<p class="muted form-dica">Consultando ${dataLegivel(diaAtual())}. Para registrar senha, volta a data para hoje.</p>`;
   return `
     <section class="card card-fila">
-      <div class="card-topo card-topo-tipo">
-        <div class="card-topo-linha">
-          <h2>Senha geral</h2>
-          <div class="topo-acoes">
-            <div class="topo-chamar">
-              ${htmlGuicheTipo(geral)}
-            </div>
-            ${barraFiltro()}
-          </div>
-        </div>
-        <p class="muted form-dica dica-web">${ehHoje()
-            ? (dispenserModo() === DISPENSER_SEPARADO
-              ? "Com dois rolos, marca preferencial antes de Chamar. Cada Chamar gasta o papel, mesmo se a pessoa não vier."
-              : usaDispenser()
-                ? "O número é o da boca do dispenser. Cada Chamar gasta aquele papel, mesmo se a pessoa não vier."
-                : "Chamar anota a hora. Se a pessoa não aparecer, Não respondeu. Se aparecer, preenche e registra.")
-            : "Fila de outro dia. Só consulta."}</p>
-        <p class="muted form-dica dica-mobile">${ehHoje() ? "1 chama · 2 preenche · 3 registra. Rosa espera · amarelo em atendimento." : "Só consulta."}</p>
-        ${legendaTipos()}
-      </div>
       ${form}
       <div id="fila-lista">${tabelaFila(senhas, { chamar: false })}</div>
     </section>`;
 }
 
 function telaTipo(tipo) {
-  const lista = senhas.filter((s) => s.tipo_id === tipo.id);
-  const proxima = ehHoje() ? proximaEsperaDoTipo(tipo.id) : null;
+  const unida = tipoEstaUnificado(tipo);
+  const lista = listaDoTipoOuUnificada(tipo);
+  const proxima = ehHoje() ? proximaEsperaDaAba(tipo) : null;
   const rotuloProx = proxima ? escapar(rotuloSenha(proxima)) : "";
-  const travaGuiche = ehHoje() && chamarPrecisaGuiche(tipo);
+  const tipoGuiche = proxima && unida ? (tipoDe(proxima.tipo_id) || tipo) : tipo;
+  const travaGuiche = ehHoje() && chamarPrecisaGuiche(tipoGuiche);
   return `<section class="card card-fila">
-    <div class="card-topo card-topo-tipo">
+    <div class="card-topo card-topo-tipo card-topo-compacto">
       <div class="card-topo-linha">
-        <h2>${escapar(tipo.nome)}</h2>
-        <div class="topo-acoes">
+        <div class="topo-acoes topo-acoes-direita">
           <div class="topo-chamar">
-            ${htmlGuicheTipo(tipo)}
-            ${ehHoje() ? `<button type="button" class="btn primary" data-acao="chamar-proxima" data-tipo="${escapar(tipo.id)}" ${proxima && !travaGuiche ? "" : "disabled"}${travaGuiche ? " title=\"Escolha o guichê\"" : ""}><span class="lab-wide">Chamar próximo${rotuloProx ? ` · ${rotuloProx}` : ""}</span><span class="lab-narrow">Próximo${rotuloProx ? ` ${rotuloProx}` : ""}</span></button>` : ""}
+            ${ehHoje() ? `<button type="button" class="btn primary" data-acao="chamar-proxima" data-tipo="${escapar(tipo.id)}" data-unificada="${unida ? "1" : "0"}" ${proxima && !travaGuiche ? "" : "disabled"}${travaGuiche ? " title=\"Escolha o guichê\" data-trava-guiche=\"1\"" : ""}><span class="lab-wide">Chamar próximo${rotuloProx ? ` · ${rotuloProx}` : ""}</span><span class="lab-narrow">Próximo${rotuloProx ? ` ${rotuloProx}` : ""}</span></button>` : ""}
           </div>
-          ${barraFiltro()}
           <span class="sigla grande" style="background:${escapar(tipo.cor)}">${escapar(tipo.sigla)}</span>
         </div>
       </div>
-      <p class="muted form-dica dica-web">${ehHoje() ? "<strong>Chamar próximo</strong> pega o primeiro da fila. Chamar na linha coloca em atendimento — se não for o próximo, pede confirmação. Trocar o tipo e <strong>Encaminhar</strong> manda pra outra fila. <strong>Finalizar</strong> encerra neste tipo." : `Consultando ${dataLegivel(diaAtual())}. Chamada só no dia de hoje.`}</p>
-      <p class="muted form-dica dica-mobile">${ehHoje() ? "Próximo no topo, ou Chamar na linha. Troca o tipo e encaminha, ou finaliza." : "Só consulta."}</p>
-      <p id="fila-dica" class="muted form-dica dica-web">${verTudo ? "Inclui quem já foi finalizado." : "Só quem ainda está na fila ou em atendimento."}</p>
+      ${unida ? `<p class="muted form-dica dica-web" id="fila-dica">Fila unificada · ${verTudo ? "inclui finalizados." : "só espera e em atendimento."}</p>` : `<p id="fila-dica" class="hidden"></p>`}
     </div>
     <div id="fila-lista">${tabelaFila(lista, { chamar: ehHoje() })}</div>
   </section>`;
@@ -1565,11 +1898,12 @@ function telaTipos() {
   const editando = tipos.find((t) => t.id === tipoEditandoId) || null;
   const fixo = ehTipoFixo(editando);
   const semGuiche = editando ? !guichesDoTipo(editando) : false;
+  const chamaTv = editando ? tipoChamaTv(editando) : true;
   const dica = editando
     ? (fixo
-      ? `A <strong>Senha geral</strong> não muda de nome, sigla nem cor, e não dá para desativar. Só informa se a recepção tem guichês e quantos.`
-      : `Editando <strong>${escapar(editando.nome)}</strong>. Pode mudar nome, sigla, cor e os guichês.`)
-    : "A Senha geral já vem pronta e não sai da lista. Os outros tipos (Triagem, Consulta, Ajuizamento) você edita, inclui ou desativa.";
+      ? `Editando <strong>Senha geral</strong>: guichês e se aparece no painel da TV.`
+      : `Editando <strong>${escapar(editando.nome)}</strong>.`)
+    : "Na tabela, use o chip <strong>TV ligada / TV desligada</strong> em cada tipo (igual ao painel da TV). Senha geral vem desligada por padrão.";
   return `<section class="card">
     <h2>Tipos de atendimento</h2>
     <p class="muted form-dica">${dica}</p>
@@ -1591,29 +1925,39 @@ function telaTipos() {
       <label id="tipo-guiches-wrap" class="${semGuiche ? "hidden" : ""}">Quantos guichês
         <input id="tipo-guiches" type="number" min="1" max="20" step="1" inputmode="numeric" value="${editando ? (guichesDoTipo(editando) || 1) : 1}">
       </label>
+      <label class="chip-check tipo-chama-tv-chip">
+        <input type="checkbox" id="tipo-chama-tv" ${chamaTv ? "checked" : ""}>
+        <span class="chip-check-ui">TV ligada</span>
+      </label>
       <button class="btn primary" type="submit">${editando ? "Salvar" : "Incluir tipo"}</button>
       ${editando ? `<button type="button" class="btn ghost" data-acao="cancelar-tipo">Cancelar</button>` : ""}
     </form>
     <p id="tipo-erro" class="erro hidden"></p>
     <table class="table table-cartoes">
-      <thead><tr><th>Tipo</th><th>Guichês</th><th>Quando</th><th></th></tr></thead>
+      <thead><tr><th>Tipo</th><th>Guichês</th><th>Painel TV</th><th>Quando</th><th></th></tr></thead>
       <tbody>
         ${
           tiposNaLista().length
             ? tiposNaLista()
                 .map(
-                  (t) => `<tr class="${t.id === tipoEditandoId ? "editando" : ""}">
+                  (t) => {
+                    const naTv = tipoChamaTv(t);
+                    return `<tr class="${t.id === tipoEditandoId ? "editando" : ""}">
                     <td data-label="Tipo"><span class="sigla" style="background:${escapar(t.cor)}">${escapar(t.sigla)}</span> <strong>${escapar(t.nome)}</strong>${ehTipoFixo(t) ? ` <span class="tipo-fixo-tag">fixo</span>` : ""}${t.ativo ? "" : " · inativo"}</td>
                     <td data-label="Guichês">${rotuloGuiches(t.guiches)}</td>
+                    <td data-label="Painel TV">
+                      <button type="button" class="chip-check-ui tipo-tv-chip${naTv ? " on" : ""}" data-acao="toggle-chama-tv" data-id="${t.id}" data-on="${naTv ? "1" : "0"}" title="${naTv ? "Clique para não chamar na TV" : "Clique para chamar na TV"}"><i class="tab-dot" style="background:${escapar(t.cor)}"></i>${naTv ? "TV ligada" : "TV desligada"}</button>
+                    </td>
                     <td class="meta" data-label="Quando">${auditoria(t)}</td>
                     <td class="cel-botoes">
                       <button type="button" class="btn ghost small" data-acao="editar-tipo" data-id="${t.id}">${ehTipoFixo(t) ? "Guichês" : "Editar"}</button>
                       ${ehTipoFixo(t) ? "" : `<button type="button" class="btn ghost small" data-acao="toggle-tipo" data-id="${t.id}" data-ativo="${t.ativo ? "1" : "0"}">${t.ativo ? "Desativar" : "Ativar"}</button>`}
                     </td>
-                  </tr>`
+                  </tr>`;
+                  }
                 )
                 .join("")
-            : `<tr><td colspan="4" class="empty">Nenhum tipo ainda.</td></tr>`
+            : `<tr><td colspan="5" class="empty">Nenhum tipo ainda.</td></tr>`
         }
       </tbody>
     </table>
@@ -1656,18 +2000,16 @@ function senhasDash() {
     if (dashFiltro.status === "atendimento" && !estaEmAtendimento(s)) return false;
     if (dashFiltro.status === "atendidas" && !estaFinalizada(s)) return false;
     if (dashFiltro.pref === "nao" && s.preferencial) return false;
-    if (dashFiltro.pref !== "todos" && dashFiltro.pref !== "nao") {
-      if (s.preferencial_tipo !== dashFiltro.pref) return false;
-    }
+    if (dashFiltro.pref === "sim" && !s.preferencial) return false;
     if (dashFiltro.pessoa) {
-      const chamou = (s.chamadas || []).some((c) => c.chamado_por === dashFiltro.pessoa);
-      if (s.created_by !== dashFiltro.pessoa && s.atendido_por !== dashFiltro.pessoa && !chamou) return false;
+      if (s.created_by !== dashFiltro.pessoa && s.atendido_por !== dashFiltro.pessoa) return false;
     }
     return true;
   });
 }
 
 function rotuloStatus(s) {
+  if (estaDispensada(s)) return "Dispensado";
   if (estaFinalizada(s)) return "Finalizada";
   if (estaEmAtendimento(s)) return "Em atendimento";
   return "Na fila";
@@ -1692,12 +2034,9 @@ function senhasRelatorio() {
     if (relFiltro.status === "atendimento" && !estaEmAtendimento(s)) return false;
     if (relFiltro.status === "atendidas" && !estaFinalizada(s)) return false;
     if (relFiltro.pref === "nao" && s.preferencial) return false;
-    if (relFiltro.pref !== "todos" && relFiltro.pref !== "nao") {
-      if (s.preferencial_tipo !== relFiltro.pref) return false;
-    }
+    if (relFiltro.pref === "sim" && !s.preferencial) return false;
     if (relFiltro.pessoa) {
-      const chamou = (s.chamadas || []).some((c) => c.chamado_por === relFiltro.pessoa);
-      if (s.created_by !== relFiltro.pessoa && s.atendido_por !== relFiltro.pessoa && !chamou) return false;
+      if (s.created_by !== relFiltro.pessoa && s.atendido_por !== relFiltro.pessoa) return false;
     }
     return true;
   }).sort((a, b) => {
@@ -1856,7 +2195,7 @@ function htmlRelatorioTabela(lista) {
             <td data-label="Espera">${escapar(espera)}</td>
             <td data-label="Chamadas">${escapar(historicoTexto(s) || "—")}</td>
             <td data-label="Processo">${escapar(s.processo || "—")}</td>
-            <td data-label="Observação">${escapar(s.observacao || "—")}</td>
+            <td data-label="Observação">${escapar(textoObsPlano(s.observacao) || "—")}</td>
           </tr>`;
         }).join("")}
       </tbody>
@@ -1892,7 +2231,7 @@ function baixarRelatorio() {
       historicoTexto(s),
       s.nao_respondeu || 0,
       s.processo || "",
-      s.observacao || "",
+      textoObsPlano(s.observacao) || "",
     ].map(csvCel).join(";");
   });
   const csv = "\uFEFF" + [cols.join(";"), ...linhas].join("\n");
@@ -1931,8 +2270,8 @@ function htmlFiltrosRecorte(prefix, filtro, lista, extras = "") {
     <label>Preferencial
       <select id="${prefix}-pref">
         <option value="todos" ${filtro.pref === "todos" ? "selected" : ""}>Todas</option>
+        <option value="sim" ${filtro.pref === "sim" ? "selected" : ""}>Só preferencial</option>
         <option value="nao" ${filtro.pref === "nao" ? "selected" : ""}>Sem preferencial</option>
-        ${PREF_TIPOS.map((p) => `<option value="${p.id}" ${filtro.pref === p.id ? "selected" : ""}>${escapar(p.nome)}</option>`).join("")}
       </select>
     </label>
     <label>Pessoa
@@ -1948,13 +2287,6 @@ function ligarFiltrosPainel(filtro, prefix, aoMudar) {
   ["tipo", "status", "pref", "pessoa"].forEach((key) => {
     document.getElementById(`${prefix}-${key}`)?.addEventListener("change", (ev) => {
       filtro[key] = ev.target.value;
-      aoMudar();
-    });
-  });
-  document.querySelectorAll(".pref-motivo[data-pref]").forEach((el) => {
-    el.addEventListener("click", () => {
-      const id = el.getAttribute("data-pref");
-      filtro.pref = filtro.pref === id ? "todos" : id;
       aoMudar();
     });
   });
@@ -2070,13 +2402,9 @@ function htmlPainel(lista, chamadasFonte, filtro, opts = {}) {
   const total = lista.length;
   const espera = lista.filter(estaNaFila).length;
   const emAtend = lista.filter(estaEmAtendimento).length;
-  const feitas = lista.filter(estaFinalizada).length;
+  const feitas = lista.filter((s) => estaFinalizada(s) && !estaDispensada(s)).length;
+  const dispensadas = lista.filter(estaDispensada).length;
   const prefs = lista.filter((s) => s.preferencial).length;
-  const porPref = PREF_TIPOS.map((p) => ({
-    p,
-    n: lista.filter((s) => s.preferencial_tipo === p.id).length,
-  }));
-  const prefSemTipo = lista.filter((s) => s.preferencial && !s.preferencial_tipo).length;
   const esperas = lista.map((s) => minutosEntre(s.hora_recepcao, s.hora_atendimento)).filter((n) => n != null);
   const mediaEspera = esperas.length ? esperas.reduce((a, b) => a + b, 0) / esperas.length : null;
   const agora = Date.now();
@@ -2118,45 +2446,26 @@ function htmlPainel(lista, chamadasFonte, filtro, opts = {}) {
     { rotulo: "Mais de 30", n: esperas.filter((n) => n > 30).length },
   ];
 
-  const idsLista = new Set(lista.map((s) => s.id));
-  const chamadasDash = (chamadasFonte || []).filter((c) => idsLista.has(c.senha_id));
   const porPessoa = operadores
     .map((o) => {
       const registrou = lista.filter((s) => s.created_by === o.id).length;
-      const chamou = chamadasDash.filter((c) => c.chamado_por === o.id).length;
-      return { o, registrou, chamou, total: registrou + chamou };
+      const finalizou = lista.filter((s) => estaFinalizada(s) && !estaDispensada(s) && s.atendido_por === o.id).length;
+      const dispensou = lista.filter((s) => estaDispensada(s) && s.atendido_por === o.id).length;
+      return { o, registrou, finalizou, dispensou, total: finalizou };
     })
-    .filter((x) => x.total || x.o.ativo)
-    .sort((a, b) => b.total - a.total);
+    .filter((x) => x.total || x.dispensou || x.o.ativo)
+    .sort((a, b) => b.total - a.total || b.dispensou - a.dispensou);
   const maxPessoa = Math.max(1, ...porPessoa.map((x) => x.total));
 
   return `<section class="card">
     ${opts.topoHtml || ""}
     ${htmlFiltrosRecorte(prefix, filtro, lista)}
-    <div class="kpis">
+    <div class="kpis kpis-5">
       <div class="kpi"><span>Senhas</span><strong>${total}</strong><small>${base === total ? rotuloBase : `de ${base} ${rotuloBase}`}</small></div>
       <div class="kpi fila"><span>Na fila</span><strong>${espera}</strong><small>${emAtend ? emAtend + " em atendimento" : maisAntiga == null ? "ninguém esperando" : "mais antiga " + fmtMin(maisAntiga)}</small></div>
       <div class="kpi ok"><span>Finalizadas</span><strong>${feitas}</strong><small>${total ? Math.round((feitas / total) * 100) + "% do recorte" : "—"}</small></div>
+      <div class="kpi dispensado"><span>Dispensados</span><strong>${dispensadas}</strong><small>${total ? Math.round((dispensadas / total) * 100) + "% do recorte" : "—"}</small></div>
       <div class="kpi pref"><span>Preferencial</span><strong>${prefs}</strong><small>${total ? Math.round((prefs / total) * 100) + "% do recorte" : "—"}</small></div>
-    </div>
-    <div class="pref-motivos" aria-label="Preferencial por motivo">
-      ${porPref
-        .map(
-          (x) => `<button type="button" class="pref-motivo${filtro.pref === x.p.id ? " on" : ""}${x.p.id === "autismo" ? " colorido" : ""}" data-pref="${x.p.id}">
-            ${iconePref(x.p.id)}
-            <span>${escapar(x.p.nome)}</span>
-            <strong>${x.n}</strong>
-          </button>`
-        )
-        .join("")}
-      ${
-        prefSemTipo
-          ? `<div class="pref-motivo">
-              <span>Outros</span>
-              <strong>${prefSemTipo}</strong>
-            </div>`
-          : ""
-      }
     </div>
   </section>
   ${opts.porDia ? htmlPorDia(lista) : ""}
@@ -2235,8 +2544,9 @@ function htmlPainel(lista, chamadasFonte, filtro, opts = {}) {
   </section>
   <section class="card">
     <h2>Por pessoa</h2>
+    <p class="muted form-dica">Produção = <strong>Finalizou</strong>. <strong>Dispensado</strong> conta à parte (mesma saída da fila, outro desfecho). Chamar/devolver não conta.</p>
     <table class="table table-cartoes">
-      <thead><tr><th>Pessoa</th><th>Perfil</th><th>Registrou</th><th>Chamou</th><th></th></tr></thead>
+      <thead><tr><th>Pessoa</th><th>Perfil</th><th>Registrou</th><th>Finalizou</th><th>Dispensado</th><th></th></tr></thead>
       <tbody>
         ${
           porPessoa.length
@@ -2246,12 +2556,13 @@ function htmlPainel(lista, chamadasFonte, filtro, opts = {}) {
                     <td data-label="Pessoa"><strong>${escapar(x.o.nome)}</strong><div class="meta">${escapar(x.o.usuario || "")}${x.o.ativo ? "" : " · inativo"}</div></td>
                     <td data-label="Perfil"><span class="papel-badge ${x.o.papel}">${rotuloPapel(x.o.papel)}</span></td>
                     <td data-label="Registrou">${x.registrou}</td>
-                    <td data-label="Chamou">${x.chamou}</td>
+                    <td data-label="Finalizou">${x.finalizou}</td>
+                    <td data-label="Dispensado">${x.dispensou}</td>
                     <td class="cel-barra"><div class="prod-bar"><i style="width:${(x.total / maxPessoa) * 100}%"></i></div></td>
                   </tr>`
                 )
                 .join("")
-            : `<tr><td colspan="5" class="empty">Nenhuma produção neste recorte.</td></tr>`
+            : `<tr><td colspan="6" class="empty">Nenhuma produção neste recorte.</td></tr>`
         }
       </tbody>
     </table>
@@ -2286,6 +2597,7 @@ function cfgVista() {
     ordem_preferenciais: String(quotaCfg("ordem_preferenciais", 1)),
     ordem_comecar_pref: quotasOrdem().comecarPref ? "sim" : "nao",
     voz_script: JSON.stringify(parseVozScript(configuracoes.voz_script)),
+    filas_unidas: String(configuracoes.filas_unidas ?? ""),
     dispenser_modo: dispenserModo(),
     dispenser_proxima: String(numeroCfg("dispenser_proxima")),
     dispenser_proxima_comum: String(numeroCfg("dispenser_proxima_comum")),
@@ -2327,6 +2639,17 @@ function sincronizarCfgRascunho() {
   lerNum("cfg-dispenser-pref", "dispenser_proxima_pref");
   const vozDom = lerVozListaDom();
   if (vozDom) base.voz_script = JSON.stringify(vozDom);
+  const master = document.getElementById("cfg-filas-unidas-on");
+  if (master) {
+    if (!master.checked) {
+      base.filas_unidas = "";
+    } else {
+      const unidos = [...document.querySelectorAll("#cfg-filas-unidas input[type=checkbox]:checked")]
+        .map((el) => String(el.value || "").toUpperCase())
+        .filter(Boolean);
+      base.filas_unidas = unidos.length >= 2 ? unidos.join(",") : "";
+    }
+  }
   cfgRascunho = base;
   cfgFeedback = "";
   document.getElementById("cfg-ok")?.classList.add("hidden");
@@ -2368,6 +2691,30 @@ function telaConfiguracoes() {
       <p class="muted form-dica">Quem não respondeu volta para o fim da espera. O <strong>Chamar próximo</strong> e o aviso de fora de ordem seguem esta regra.</p>
     </div>
     <div class="cfg-bloco">
+      <h3>Unificar filas</h3>
+      <p class="muted form-dica">A Flávia (admin) liga ou desliga aqui. Com a unificação ligada, as abas marcadas (ex.: Triagem e Consulta) mostram a <strong>mesma fila</strong>, por ordem de chegada. Não cria aba nova.</p>
+      <label class="cfg-check cfg-switch-unificar">
+        <input id="cfg-filas-unidas-on" type="checkbox" ${String(vista.filas_unidas ?? "").trim() ? "checked" : ""}>
+        <strong>Ligar fila unificada</strong>
+      </label>
+      <div id="cfg-filas-unidas-wrap" class="cfg-filas-unidas-wrap${String(vista.filas_unidas ?? "").trim() ? "" : " hidden"}">
+        <p class="muted form-dica">Quais abas compartilham a fila (marque pelo menos 2):</p>
+        <div id="cfg-filas-unidas" class="cfg-filas-unidas">
+          ${tiposFila().map((t) => {
+            const marcados = String(vista.filas_unidas ?? "")
+              .split(/[,;]+/)
+              .map((s) => s.trim().toUpperCase())
+              .filter(Boolean);
+            const on = marcados.includes(String(t.sigla || "").toUpperCase());
+            return `<label class="cfg-check">
+              <input type="checkbox" value="${escapar(t.sigla)}" ${on ? "checked" : ""}>
+              <i class="tab-dot" style="background:${escapar(t.cor)}"></i> ${escapar(t.nome)} (${escapar(t.sigla)})
+            </label>`;
+          }).join("")}
+        </div>
+      </div>
+    </div>
+    <div class="cfg-bloco">
       <h3>O que a TV fala</h3>
       <p class="muted form-dica">Marca <strong>Fala</strong> no que entra na voz e arrasta para a ordem. Em local e atendente, <strong>Fala detalhada</strong> vira a frase longa; sem o visto, só o tipo ou o primeiro nome. Vale para todas as TVs. A mesma lista aparece em <strong>Painel da TV → Configurações</strong>.</p>
       ${htmlVozLista(vista.voz_script)}
@@ -2406,27 +2753,34 @@ function telaConfiguracoes() {
   </section>`;
 }
 
+let operadorEditandoId = null;
+
 function telaOperadores() {
+  const editando = operadores.find((o) => o.id === operadorEditandoId) || null;
   return `<section class="card">
     <h2>Operadores</h2>
-    <p class="muted form-dica">Configurações do sistema. Usuário é o primeiro.segundo nome; a senha é o CPF.</p>
+    <p class="muted form-dica">${editando
+      ? `Editando <strong>${escapar(editando.nome)}</strong>. Deixe a senha em branco para não mudar.`
+      : "Usuário é o primeiro.segundo nome; a senha é o CPF. Administrador não pode ser excluído."}</p>
     <form id="form-operador" class="form-grid cadastro">
+      <input type="hidden" id="op-id" value="${editando ? escapar(editando.id) : ""}">
       <label>Usuário
-        <input id="op-usuario" required placeholder="primeiro.segundo" autocomplete="off">
+        <input id="op-usuario" required placeholder="primeiro.segundo" autocomplete="off" value="${editando ? escapar(editando.usuario || "") : ""}">
       </label>
       <label>Nome completo
-        <input id="op-nome" required>
+        <input id="op-nome" required value="${editando ? escapar(editando.nome || "") : ""}">
       </label>
       <label>Senha (CPF)
-        <input id="op-senha" required>
+        <input id="op-senha" ${editando ? "" : "required"} placeholder="${editando ? "deixe em branco para manter" : ""}" autocomplete="new-password">
       </label>
       <label>Perfil
         <select id="op-papel">
-          <option value="operador">Operador</option>
-          <option value="admin">Administrador</option>
+          <option value="operador" ${editando?.papel === "operador" ? "selected" : ""}>Operador</option>
+          <option value="admin" ${editando?.papel === "admin" ? "selected" : ""}>Administrador</option>
         </select>
       </label>
-      <button class="btn primary" type="submit">Incluir</button>
+      <button class="btn primary" type="submit">${editando ? "Salvar" : "Incluir"}</button>
+      ${editando ? `<button type="button" class="btn ghost" data-acao="cancelar-op">Cancelar</button>` : ""}
     </form>
     <p id="op-erro" class="erro hidden"></p>
     <table class="table table-cartoes">
@@ -2434,15 +2788,19 @@ function telaOperadores() {
       <tbody>
         ${operadores
           .map(
-            (o) => `<tr>
+            (o) => `<tr class="${o.id === operadorEditandoId ? "editando" : ""}">
               <td data-label="Pessoa"><strong>${escapar(o.nome)}</strong><div class="meta">${escapar(o.usuario)}${o.ativo ? "" : " · inativo"}</div></td>
               <td data-label="Perfil"><span class="papel-badge ${escapar(o.papel)}">${rotuloPapel(o.papel)}</span></td>
               <td class="meta" data-label="Acesso">${o.ultimo_acesso ? dataHora(o.ultimo_acesso) : "ainda não entrou"}</td>
               <td class="meta" data-label="Quando">${auditoria(o)}</td>
               <td class="cel-botoes">
+                <button type="button" class="btn ghost small" data-acao="editar-op" data-id="${o.id}">Editar</button>
                 <button type="button" class="btn ghost small" data-acao="papel-op" data-id="${o.id}" data-papel="${escapar(o.papel)}">${o.papel === "admin" ? "Virar operador" : "Virar admin"}</button>
                 <button type="button" class="btn ghost small" data-acao="toggle-op" data-id="${o.id}" data-ativo="${o.ativo ? "1" : "0"}">${o.ativo ? "Desativar" : "Ativar"}</button>
                 <button type="button" class="btn ghost small" data-acao="senha-op" data-id="${o.id}">Trocar senha</button>
+                ${o.papel === "admin"
+                  ? `<button type="button" class="btn ghost small" disabled title="Administrador não pode ser excluído">Excluir</button>`
+                  : `<button type="button" class="btn stamp small" data-acao="excluir-op" data-id="${o.id}">Excluir</button>`}
               </td>
             </tr>`
           )
@@ -2452,8 +2810,27 @@ function telaOperadores() {
   </section>`;
 }
 
+function atualizarRodapeLegenda() {
+  const foot = document.querySelector(".disclaimer.foot");
+  if (!foot) return;
+  if (ehTv() || aba === "login" || !sessao) {
+    foot.innerHTML = `Sistema de controle de Fila Interna`;
+    foot.classList.remove("foot-legenda");
+    return;
+  }
+  if (aba === "geral" || String(aba || "").startsWith("tipo-") || aba === "unificada") {
+    foot.innerHTML = legendaTipos();
+    foot.classList.add("foot-legenda");
+    return;
+  }
+  foot.innerHTML = `Sistema de controle de Fila Interna`;
+  foot.classList.remove("foot-legenda");
+}
+
 function desenhar() {
   desenharAbas();
+  atualizarRodapeLegenda();
+  if (typeof chatAoDesenhar === "function") chatAoDesenhar();
   const app = document.getElementById("app");
   if (aba === "tv") {
     lerTvCfg();
@@ -2465,17 +2842,21 @@ function desenhar() {
     app.innerHTML = telaGeral();
     document.getElementById("form-chegada")?.addEventListener("submit", onChegada);
     document.getElementById("form-chegada")?.addEventListener("change", onChegadaCampos);
+    document.getElementById("form-chegada")?.addEventListener("input", (ev) => {
+      onChegadaCampos(ev);
+      if (ev.target?.id === "campo-obs") autoAlturaObs(ev.target);
+    });
     document.getElementById("form-chegada")?.addEventListener("click", onPrefTipoClick);
     document.getElementById("btn-chamar-recepcao")?.addEventListener("click", onChamarRecepcao);
     document.getElementById("btn-nao-respondeu-recepcao")?.addEventListener("click", onNaoRespondeuRecepcao);
+    autoAlturaObs(document.getElementById("campo-obs"));
     ligarFiltro(senhas, { chamar: false });
-    document.getElementById("tipo-guiche")?.addEventListener("change", (ev) => {
-      const tipo = tipoGeral();
-      if (!tipo) return;
-      const n = parseInt(ev.target.value, 10);
-      salvarGuicheTipo(tipo.id, Number.isFinite(n) && n > 0 ? n : 0);
-      desenhar();
-    });
+    return;
+  }
+  if (aba === "unificada") {
+    const unidos = tiposFilaUnida();
+    aba = unidos[0] ? "tipo-" + unidos[0].id : "geral";
+    desenhar();
     return;
   }
   if (aba === "controle") {
@@ -2535,12 +2916,8 @@ function desenhar() {
     }
     app.innerHTML = tipo ? telaTipo(tipo) : "<p>Tipo não encontrado.</p>";
     if (tipo) {
-      ligarFiltro(senhas.filter((s) => s.tipo_id === tipo.id), { chamar: ehHoje() });
-      document.getElementById("tipo-guiche")?.addEventListener("change", (ev) => {
-        const n = parseInt(ev.target.value, 10);
-        salvarGuicheTipo(tipo.id, Number.isFinite(n) && n > 0 ? n : 0);
-        desenhar();
-      });
+      const lista = listaDoTipoOuUnificada(tipo);
+      ligarFiltro(lista, { chamar: ehHoje() });
     }
     if (focarAtenderId) {
       const form = document.querySelector(`.form-atender[data-id="${focarAtenderId}"]`);
@@ -2567,16 +2944,19 @@ function limparRascunho() {
     chamado: false,
     horaIso: null,
     numero: null,
+    preferencial: false,
     preferencialTipo: "",
     nome: "",
     tipoId: "",
     processo: "",
+    observacao: "",
   };
 }
 
 function guardarRascunho() {
   rascunhoChegada.nome = document.getElementById("campo-nome")?.value || "";
   rascunhoChegada.processo = document.getElementById("campo-processo")?.value || "";
+  rascunhoChegada.observacao = document.getElementById("campo-obs")?.value || "";
   rascunhoChegada.tipoId = tipoChegadaSelecionado() || rascunhoChegada.tipoId;
 }
 
@@ -2586,6 +2966,7 @@ function aplicarEstadoChegada() {
   form?.classList.toggle("aguardando-chamada", travado);
   document.getElementById("campo-nome")?.toggleAttribute("disabled", travado);
   document.getElementById("campo-processo")?.toggleAttribute("disabled", travado);
+  document.getElementById("campo-obs")?.toggleAttribute("disabled", travado);
   document.getElementById("btn-registrar")?.toggleAttribute("disabled", travado);
   document.getElementById("btn-nao-respondeu-recepcao")?.toggleAttribute("disabled", travado);
   document.querySelectorAll("#form-chegada input[name=tipo-chegada]").forEach((el) => {
@@ -2625,7 +3006,8 @@ async function onChamarRecepcao() {
   const rotulo = document.getElementById("campo-senha-rotulo");
   if (rotulo) rotulo.textContent = rotuloProxima(rascunhoEhPref());
   document.getElementById("campo-nome")?.focus();
-  publicarPainelGeral();
+  // Senha geral só registra; só publica na TV se o tipo tiver chama_tv ligado.
+  if (tipoChamaTv(tipoGeral())) publicarPainelGeral();
 }
 
 function onNaoRespondeuRecepcao() {
@@ -2656,8 +3038,8 @@ function onPrefTipoClick(ev) {
   if (!btn) return;
   ev.preventDefault();
   if (rascunhoChegada.chamado && dispenserModo() === DISPENSER_SEPARADO) return;
-  const id = btn.getAttribute("data-pref");
-  rascunhoChegada.preferencialTipo = rascunhoChegada.preferencialTipo === id ? "" : id;
+  rascunhoChegada.preferencial = !rascunhoEhPref();
+  rascunhoChegada.preferencialTipo = "";
   pintarPrefBotoes();
   atualizarChegada();
 }
@@ -2673,7 +3055,11 @@ function onChegadaCampos(ev) {
     atualizarChegada();
     return;
   }
-  if (el.id === "campo-nome" || el.id === "campo-processo") {
+  if (el.id === "campo-nome" || el.id === "campo-processo" || el.id === "campo-obs") {
+    if (el.id === "campo-obs") {
+      const n = document.querySelector("#form-chegada .obs-n");
+      if (n) n.textContent = String(el.value || "").length;
+    }
     atualizarChegada();
   }
 }
@@ -2691,9 +3077,18 @@ async function onChegada(ev) {
   guardarRascunho();
   const nome = rascunhoChegada.nome.trim();
   const tipoId = rascunhoChegada.tipoId;
-  const preferencialTipo = rascunhoChegada.preferencialTipo || null;
-  const preferencial = !!preferencialTipo;
+  const preferencial = rascunhoEhPref();
   const processo = rascunhoChegada.processo.trim();
+  const obsTexto = String(rascunhoChegada.observacao || "").trim().slice(0, 200);
+  const observacao = obsTexto
+    ? gravarObsHistorico([{
+      em: rascunhoChegada.horaIso || new Date().toISOString(),
+      por: sessao.id,
+      quem: sessao.nome || sessao.usuario || "Recepção",
+      local: "Senha geral",
+      texto: obsTexto,
+    }])
+    : "";
   if (!tipoId) {
     erro.textContent = "Marca o tipo de atendimento para gerar a senha.";
     erro.classList.remove("hidden");
@@ -2712,8 +3107,9 @@ async function onChegada(ev) {
     nome,
     tipo_id: tipoId,
     preferencial,
-    preferencial_tipo: preferencialTipo,
+    preferencial_tipo: null,
     processo,
+    observacao,
     hora_recepcao: rascunhoChegada.horaIso,
     status: "na_fila",
     created_by: sessao.id,
@@ -2742,19 +3138,22 @@ async function onTipo(ev) {
   const semGuiche = !!document.getElementById("tipo-sem-guiches")?.checked;
   const guichesRaw = parseInt(document.getElementById("tipo-guiches")?.value, 10);
   const guiches = semGuiche ? 0 : (Number.isFinite(guichesRaw) ? Math.min(20, Math.max(1, guichesRaw)) : 1);
+  const chamaEl = document.getElementById("tipo-chama-tv");
+  const chama_tv = chamaEl?.type === "checkbox" ? !!chamaEl.checked : chamaEl?.value !== "0";
   const id = document.getElementById("tipo-id")?.value || tipoEditandoId;
   const atual = id ? tipos.find((t) => t.id === id) : null;
   let error;
   if (id && ehTipoFixo(atual)) {
-    ({ error } = await sb.from("tipos_atendimento").update({ guiches }).eq("id", id));
+    ({ error } = await sb.from("tipos_atendimento").update({ guiches, chama_tv }).eq("id", id));
   } else if (id) {
-    ({ error } = await sb.from("tipos_atendimento").update({ nome, sigla, cor, guiches }).eq("id", id));
+    ({ error } = await sb.from("tipos_atendimento").update({ nome, sigla, cor, guiches, chama_tv }).eq("id", id));
   } else {
     ({ error } = await sb.from("tipos_atendimento").insert({
       nome,
       sigla,
       cor,
       guiches,
+      chama_tv,
       ordem: tiposFila().length + 1,
     }));
   }
@@ -2772,16 +3171,55 @@ async function onOperador(ev) {
   ev.preventDefault();
   const erro = document.getElementById("op-erro");
   erro.classList.add("hidden");
-  const { data, error } = await sb.rpc("criar_operador", {
-    p_usuario: document.getElementById("op-usuario").value.trim().toLowerCase(),
-    p_nome: document.getElementById("op-nome").value.trim(),
-    p_senha: document.getElementById("op-senha").value.trim(),
-    p_papel: document.getElementById("op-papel")?.value || "operador",
-  });
-  if (error || !data) {
-    erro.textContent = error?.message || "Não deu para criar. Confere se o usuário já existe.";
-    erro.classList.remove("hidden");
-    return;
+  const id = document.getElementById("op-id")?.value || operadorEditandoId || "";
+  const usuario = document.getElementById("op-usuario").value.trim().toLowerCase();
+  const nome = document.getElementById("op-nome").value.trim();
+  const senha = document.getElementById("op-senha").value.trim();
+  const papel = document.getElementById("op-papel")?.value || "operador";
+  if (id) {
+    const alvo = operadores.find((o) => o.id === id);
+    if (alvo?.papel === "admin" && papel !== "admin") {
+      const outros = operadores.filter((o) => o.id !== id && o.papel === "admin" && o.ativo).length;
+      if (!outros) {
+        erro.textContent = "Não dá para tirar o último administrador.";
+        erro.classList.remove("hidden");
+        return;
+      }
+    }
+    const { error } = await sb.from("operadores").update({ usuario, nome, papel }).eq("id", id);
+    if (error) {
+      erro.textContent = error.code === "23505" ? "Esse usuário já existe." : error.message;
+      erro.classList.remove("hidden");
+      return;
+    }
+    if (senha) {
+      const { error: errSenha } = await sb.rpc("definir_senha_operador", { p_id: id, p_senha: senha });
+      if (errSenha) {
+        erro.textContent = errSenha.message || "Dados salvos, mas a senha não mudou.";
+        erro.classList.remove("hidden");
+        return;
+      }
+    }
+    if (id === sessao.id) {
+      sessao.nome = nome;
+      sessao.usuario = usuario;
+      sessao.papel = papel;
+      localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
+      preencherQuem();
+    }
+    operadorEditandoId = null;
+  } else {
+    const { data, error } = await sb.rpc("criar_operador", {
+      p_usuario: usuario,
+      p_nome: nome,
+      p_senha: senha,
+      p_papel: papel,
+    });
+    if (error || !data) {
+      erro.textContent = error?.message || "Não deu para criar. Confere se o usuário já existe.";
+      erro.classList.remove("hidden");
+      return;
+    }
   }
   ev.target.reset();
   await carregar();
@@ -2813,6 +3251,23 @@ function ligarCfgPagina() {
     el?.addEventListener("change", sincronizarCfgRascunho);
   });
   document.getElementById("cfg-salvar")?.addEventListener("click", salvarConfiguracoesTela);
+  document.getElementById("cfg-filas-unidas-on")?.addEventListener("change", (ev) => {
+    document.getElementById("cfg-filas-unidas-wrap")?.classList.toggle("hidden", !ev.target.checked);
+    if (ev.target.checked) {
+      const marcados = document.querySelectorAll("#cfg-filas-unidas input:checked");
+      // Ao ligar sem seleção, sugere Triagem + Consulta (só na UI; salva o que estiver marcado).
+      if (marcados.length < 2) {
+        document.querySelectorAll("#cfg-filas-unidas input").forEach((el) => {
+          const v = String(el.value || "").toUpperCase();
+          el.checked = v === "T" || v === "C";
+        });
+      }
+    }
+    sincronizarCfgRascunho();
+  });
+  document.querySelectorAll("#cfg-filas-unidas input").forEach((el) => {
+    el.addEventListener("change", sincronizarCfgRascunho);
+  });
   ligarCfgVozLista();
 }
 
@@ -2872,12 +3327,27 @@ async function salvarConfiguracoesTela() {
   if (!ehAdmin()) return;
   sincronizarCfgRascunho();
   const r = cfgVista();
+  const masterOn = !!document.getElementById("cfg-filas-unidas-on")?.checked;
+  const unidos = String(r.filas_unidas || "")
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (masterOn && unidos.length < 2) {
+    const erroEl = document.getElementById("cfg-erro");
+    cfgFeedback = "Para unificar, marca pelo menos 2 tipos (ex.: Triagem e Consulta).";
+    if (erroEl) {
+      erroEl.textContent = cfgFeedback;
+      erroEl.classList.remove("hidden");
+    }
+    return;
+  }
   const pares = [
     ["ordem_chamada", r.ordem_chamada],
     ["ordem_normais", r.ordem_normais],
     ["ordem_preferenciais", r.ordem_preferenciais],
     ["ordem_comecar_pref", r.ordem_comecar_pref],
     ["voz_script", r.voz_script],
+    ["filas_unidas", unidos.length >= 2 ? unidos.join(",") : ""],
     ["dispenser_modo", r.dispenser_modo],
     ["dispenser_proxima", r.dispenser_proxima],
     ["dispenser_proxima_comum", r.dispenser_proxima_comum],
@@ -2942,7 +3412,7 @@ function avisoChamada(res, senha) {
   } else if (res?.motivo === "nao_chamada") {
     abrirAviso({ titulo: "Ainda na espera", texto: "Chame a senha antes. “Não respondeu” só vale durante o atendimento." });
   } else if (res?.motivo === "sem_guiche") {
-    abrirAviso({ titulo: "Escolha o guichê", texto: "Antes de chamar, escolhe o guichê deste atendimento." });
+    piscarCampoGuiche();
   } else if (res?.motivo === "tipo_invalido") {
     abrirAviso({ titulo: "Tipo inativo", texto: "Este tipo de atendimento não está ativo." });
   } else if (res?.motivo === "outro_dia") {
@@ -2961,7 +3431,9 @@ function aplicarRespostaFila(data, senha) {
   if (data.senha) mesclarSenha(data.senha);
   if (data.pulada) mesclarSenha(data.pulada);
   if (data.proxima?.senha) mesclarSenha(data.proxima.senha);
+  preservarVistaUi();
   desenhar();
+  restaurarVistaUi();
   agendarCarregar();
   return true;
 }
@@ -3059,15 +3531,39 @@ async function onAcao(ev) {
     if (!podeChamar()) return;
     const tipoId = btn.dataset.tipo;
     if (!tipoId) return;
-    const tipo = tipos.find((t) => t.id === tipoId);
-    if (!garantirGuiche(tipo)) return;
+    const tipoAba = tipos.find((t) => t.id === tipoId);
+    if (!tipoAba) return;
+    if (tipoEstaUnificado(tipoAba)) {
+      const proxima = proximaEsperaUnificada();
+      if (!proxima) {
+        abrirAviso({ titulo: "Fila vazia", texto: "Não há ninguém aguardando na fila unificada." });
+        return;
+      }
+      const tipo = tipoDe(proxima.tipo_id) || tipoAba;
+      if (!garantirGuiche(tipo)) return;
+      btn.disabled = true;
+      const args = { p_id: proxima.id, p_operador: sessao.id };
+      const g = guicheAtualDoTipo(tipo);
+      if (g) args.p_guiche = g;
+      const { data, error } = await sb.rpc("chamar_senha", args);
+      btn.disabled = false;
+      if (error) {
+        mostrarErro(error.message);
+        await carregar();
+        return;
+      }
+      if (data?.senha?.id) focarAtenderId = data.senha.id;
+      aplicarRespostaFila(data, data?.senha || proxima);
+      return;
+    }
+    if (!garantirGuiche(tipoAba)) return;
     btn.disabled = true;
     const args = {
       p_tipo_id: tipoId,
       p_operador: sessao.id,
       p_data: diaAtual(),
     };
-    const g = guicheAtualDoTipo(tipo);
+    const g = guicheAtualDoTipo(tipoAba);
     if (g) args.p_guiche = g;
     const { data, error } = await sb.rpc("chamar_proxima", args);
     btn.disabled = false;
@@ -3081,22 +3577,25 @@ async function onAcao(ev) {
     return;
   }
 
-  if (acao === "finalizar-senha") {
+  if (acao === "finalizar-senha" || acao === "dispensar-senha") {
     if (!podeChamar()) return;
+    const dispensado = acao === "dispensar-senha";
     const form = btn.closest(".form-atender");
     const tipoId = form?.querySelector("input[name=tipo-atender]:checked")?.value || "";
-    const obs = form?.querySelector("[data-campo=observacao]")?.value || "";
+    const obsNova = form?.querySelector("[data-campo=observacao-nova]")?.value || "";
     if (form) {
       const nome = form.querySelector("[data-campo=nome]")?.value ?? "";
       const processo = form.querySelector("[data-campo=processo]")?.value ?? "";
       await sb.from("senhas").update({ nome, processo, ...carimbo() }).eq("id", id);
     }
+    if (String(obsNova).trim()) await acrescentarObservacao(id, obsNova);
     btn.disabled = true;
     const { data, error } = await sb.rpc("finalizar_senha", {
       p_id: id,
       p_operador: sessao.id,
       p_tipo_id: tipoId || null,
-      p_observacao: String(obs).slice(0, 200),
+      p_observacao: null,
+      p_dispensado: dispensado,
     });
     btn.disabled = false;
     if (error) {
@@ -3115,10 +3614,24 @@ async function onAcao(ev) {
     btn.disabled = false;
     if (error) {
       mostrarErro(error.message);
+      document.activeElement?.blur?.();
       await carregar();
+      desenhar();
       return;
     }
-    aplicarRespostaFila(data, senhas.find((s) => s.id === id));
+    if (!data?.ok) {
+      avisoChamada(data, senhas.find((s) => s.id === id));
+      document.activeElement?.blur?.();
+      await carregar();
+      desenhar();
+      return;
+    }
+    // Volta pra fila (sem auto-chamar o próximo). Força redesenho mesmo com foco no form.
+    focarAtenderId = null;
+    if (data.senha) mesclarSenha(data.senha);
+    document.activeElement?.blur?.();
+    await carregar();
+    desenhar();
     return;
   }
 
@@ -3185,6 +3698,14 @@ async function onAcao(ev) {
     desenhar();
     return;
   }
+  if (acao === "toggle-chama-tv") {
+    if (!ehAdmin()) return;
+    const ligado = btn.dataset.on === "1";
+    const { error } = await sb.from("tipos_atendimento").update({ chama_tv: !ligado }).eq("id", id);
+    if (error) mostrarErro(error.message);
+    else await carregar();
+    return;
+  }
   if (acao === "toggle-tipo") {
     if (!ehAdmin()) return;
     const tipo = tipos.find((t) => t.id === id);
@@ -3195,6 +3716,44 @@ async function onAcao(ev) {
     const { error } = await sb.from("tipos_atendimento").update({ ativo: btn.dataset.ativo !== "1" }).eq("id", id);
     if (error) mostrarErro(error.message);
     else await carregar();
+    return;
+  }
+  if (acao === "editar-op") {
+    if (!ehAdmin()) return;
+    operadorEditandoId = id;
+    desenhar();
+    document.getElementById("op-nome")?.focus();
+    return;
+  }
+  if (acao === "cancelar-op") {
+    operadorEditandoId = null;
+    desenhar();
+    return;
+  }
+  if (acao === "excluir-op") {
+    if (!ehAdmin()) return;
+    const op = operadores.find((o) => o.id === id);
+    if (!op) return;
+    if (op.papel === "admin") {
+      mostrarErro("Administrador não pode ser excluído.");
+      return;
+    }
+    if (id === sessao.id) {
+      mostrarErro("Você não pode excluir a própria conta.");
+      return;
+    }
+    if (!window.confirm(`Excluir o operador ${op.nome}? Se já tiver histórico, a conta só será desativada.`)) return;
+    const { error } = await sb.from("operadores").delete().eq("id", id);
+    if (error) {
+      const { error: err2 } = await sb.from("operadores").update({ ativo: false }).eq("id", id);
+      if (err2) mostrarErro(err2.message || error.message);
+      else {
+        mostrarErro("Não deu para apagar (já tem histórico). A conta foi desativada.");
+        await carregar();
+      }
+      return;
+    }
+    await carregar();
     return;
   }
   if (acao === "toggle-op") {
@@ -3250,8 +3809,19 @@ async function onCampo(ev) {
     pintarBotaoAtender(form);
     return;
   }
+  if (campo === "observacao-nova") {
+    const texto = String(el.value || "").trim();
+    if (!texto) return;
+    const ok = await acrescentarObservacao(id, texto);
+    if (ok) {
+      el.value = "";
+      const n = el.closest(".campo-obs")?.querySelector(".obs-n");
+      if (n) n.textContent = "0";
+      await carregar({ soFila: true });
+    }
+    return;
+  }
   if (campo === "observacao") {
-    await patch(id, { observacao: String(el.value || "").slice(0, 200) }, false);
     return;
   }
   let valor;
@@ -3305,6 +3875,7 @@ async function onLogin(ev) {
 
 function sair() {
   if (ehTv()) tvParar();
+  if (typeof chatParar === "function") chatParar();
   localStorage.removeItem(SESSAO_KEY);
   sessao = null;
   aba = "geral";
@@ -3386,12 +3957,20 @@ function ligarEventos() {
   });
   const app = document.getElementById("app");
   app.addEventListener("click", onAcao);
+  // Botão disabled não dispara click; captura o toque em cima dele e pisca o guichê.
+  app.addEventListener("pointerdown", (ev) => {
+    const hit = document.elementsFromPoint(ev.clientX, ev.clientY)
+      .find((el) => el?.matches?.("button[disabled][data-trava-guiche], [data-trava-guiche][disabled]"));
+    if (!hit) return;
+    ev.preventDefault();
+    piscarCampoGuiche();
+  }, true);
   app.addEventListener("change", onCampo);
   app.addEventListener("input", (ev) => {
-    const el = ev.target.closest?.("[data-campo=observacao]");
+    const el = ev.target.closest?.("[data-campo=observacao], [data-campo=observacao-nova]");
     if (!el) return;
     if (el.value.length > 200) el.value = el.value.slice(0, 200);
-    const n = el.closest(".campo-obs")?.querySelector(".obs-n");
+    const n = el.closest(".campo-obs, .obs-nova")?.querySelector(".obs-n");
     if (n) n.textContent = String(el.value.length);
   });
   app.addEventListener("focusin", (ev) => {
@@ -3406,7 +3985,7 @@ function ligarEventos() {
     if (ev.target.closest(".form-atender")) ev.preventDefault();
   });
   app.addEventListener("blur", (ev) => {
-    if (ev.target.matches("input[data-campo=nome], input[data-campo=processo], [data-campo=observacao]")) onCampo(ev);
+    if (ev.target.matches("input[data-campo=nome], input[data-campo=processo], [data-campo=observacao-nova]")) onCampo(ev);
   }, true);
   document.getElementById("dia").addEventListener("input", pintarDiaMostra);
   document.getElementById("dia").addEventListener("change", () => {

@@ -7,6 +7,17 @@ const TV_IMG_SEG_PADRAO = 300;
 const TV_IMG_DUR_PADRAO = 20;
 const TV_INTERVALO_CHAMADA_PADRAO = 3;
 const TV_FILA_FALA_MAX = 10;
+/** Loops curtos de natureza (Mixkit, free license) — revezam a cada 40 min. */
+const TV_FUNDOS_LOCAIS = [
+  "media/tv-loops/01-cachoeira-floresta.mp4",
+  "media/tv-loops/02-lago-cachoeira.mp4",
+  "media/tv-loops/03-cabana-neve.mp4",
+  "media/tv-loops/04-riacho-floresta.mp4",
+  "media/tv-loops/05-floresta-cabanas.mp4",
+];
+const TV_FUNDO_RODIZIO_MS = 40 * 60 * 1000;
+const TV_PIPER_TIMEOUT_MS = 6000;
+const TV_FALA_TRAVADA_MS = 20000;
 const TV_PIPER_HF = "https://huggingface.co/rhasspy/piper-voices/resolve/main/";
 const TV_PIPER_WASM = "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/";
 const TV_ONNX_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/";
@@ -51,6 +62,68 @@ let tvFilaTimer = 0;
 let tvFalaLivreEm = 0;
 let tvRelogioTimer = 0;
 let tvVozTimer = 0;
+let tvFundoTimer = 0;
+let tvFalaWatch = 0;
+let tvSpeechResumeTimer = 0;
+let tvSpeechUnlocked = false;
+
+function tvIndiceFundoLocal() {
+  const n = TV_FUNDOS_LOCAIS.length;
+  if (n < 1) return 0;
+  return Math.floor(Date.now() / TV_FUNDO_RODIZIO_MS) % n;
+}
+
+function tvSrcFundoLocal() {
+  const lista = TV_FUNDOS_LOCAIS;
+  if (!lista.length) return "media/fundo-tv.mp4";
+  return lista[tvIndiceFundoLocal()];
+}
+
+function tvAgendarProximoFundo() {
+  clearTimeout(tvFundoTimer);
+  if (!ehTv() || !tvUsaVideo() || !tvUsaVideoLocal()) return;
+  const resto = TV_FUNDO_RODIZIO_MS - (Date.now() % TV_FUNDO_RODIZIO_MS);
+  tvFundoTimer = setTimeout(() => {
+    if (!ehTv() || !tvUsaVideoLocal()) return;
+    tvTrocarFundoLocal(true);
+    tvAgendarProximoFundo();
+  }, Math.max(1000, resto + 80));
+}
+
+function tvTrocarFundoLocal(forcar = false) {
+  const host = document.querySelector(".tv-video");
+  if (!host) return;
+  const lista = TV_FUNDOS_LOCAIS.length ? TV_FUNDOS_LOCAIS : ["media/fundo-tv.mp4"];
+  let idx = tvIndiceFundoLocal() % lista.length;
+  const src = lista[idx];
+  let el = document.getElementById("tv-local");
+  if (!el || el.tagName !== "VIDEO") {
+    host.innerHTML = `<video id="tv-local" class="tv-local-video" muted loop playsinline autoplay></video>`;
+    el = document.getElementById("tv-local");
+  }
+  const atual = el.getAttribute("src") || "";
+  if (!forcar && atual === src && !el.error) {
+    el.play?.().catch(() => {});
+    return;
+  }
+  const tentarPlay = (i, tentativas) => {
+    const caminho = lista[i % lista.length];
+    el.onerror = () => {
+      if (tentativas + 1 >= lista.length) {
+        console.warn("fundos locais falharam", caminho);
+        return;
+      }
+      tentarPlay((i + 1) % lista.length, tentativas + 1);
+    };
+    el.setAttribute("src", caminho);
+    el.load?.();
+    el.play?.().catch(() => {
+      if (tentativas + 1 >= lista.length) return;
+      tentarPlay((i + 1) % lista.length, tentativas + 1);
+    });
+  };
+  tentarPlay(idx, 0);
+}
 
 function tvSegundos(valor, padrao, min, max) {
   const n = Number(valor);
@@ -63,10 +136,12 @@ function tvCfgPadrao() {
     geral: true,
     tiposTodos: true,
     tipos: [],
+    mostrarNome: true,
     youtube: TV_YT_PADRAO,
     youtubeSom: false,
     youtubeVolume: 25,
     semVideo: false,
+    videoLocal: true,
     imagensSeg: TV_IMG_SEG_PADRAO,
     imagensDuracao: TV_IMG_DUR_PADRAO,
     intervaloChamada: TV_INTERVALO_CHAMADA_PADRAO,
@@ -87,7 +162,9 @@ function lerTvCfg() {
   if (!Array.isArray(tvCfg.tipos)) tvCfg.tipos = [];
   if (!tvCfg.youtube) tvCfg.youtube = TV_YT_PADRAO;
   if (tvCfg.tiposTodos == null) tvCfg.tiposTodos = !tvCfg.tipos.length;
+  if (tvCfg.mostrarNome == null) tvCfg.mostrarNome = true;
   if (tvCfg.semVideo == null) tvCfg.semVideo = false;
+  if (tvCfg.videoLocal == null) tvCfg.videoLocal = true;
   if (!tvCfg.imgRev || tvCfg.imgRev < 2) {
     tvCfg.imagensSeg = TV_IMG_SEG_PADRAO;
     tvCfg.imagensDuracao = TV_IMG_DUR_PADRAO;
@@ -126,7 +203,14 @@ function tvTiposAtivos() {
 
 function tvAceita(row) {
   if (!row) return false;
-  if (row.origem === "geral" || !row.tipo_id) return !!tvCfg.geral;
+  if (row.origem === "geral" || !row.tipo_id) {
+    if (!tvCfg.geral) return false;
+    const geral = typeof tipoGeral === "function" ? tipoGeral() : null;
+    if (geral && typeof tipoChamaTv === "function" && !tipoChamaTv(geral)) return false;
+    return true;
+  }
+  const tipo = typeof tipoDe === "function" ? tipoDe(row.tipo_id) : null;
+  if (tipo && typeof tipoChamaTv === "function" && !tipoChamaTv(tipo)) return false;
   return tvTiposAtivos().some((t) => t.id === row.tipo_id);
 }
 
@@ -158,22 +242,31 @@ function tvLocal(row) {
   return base;
 }
 
+function tvNomeRequisitante(row) {
+  const direto = String(row?.requisitante || "").trim();
+  if (direto) return direto;
+  const senha = typeof senhas !== "undefined" ? senhas.find((s) => s.id === row?.senha_id) : null;
+  return String(senha?.nome || "").trim();
+}
+
 function tvTextoVoz(row) {
+  const nome = tvNomeRequisitante(row);
   if (typeof textoVozChamada === "function") {
-    const extra = {};
-    if (!row.requisitante) {
-      const senha = typeof senhas !== "undefined" ? senhas.find((s) => s.id === row.senha_id) : null;
-      extra.requisitante = senha?.nome || "";
-    }
+    const extra = {
+      requisitante: nome,
+    };
     if (!row.atendente) extra.atendente = typeof primeiroNome === "function" ? primeiroNome(sessao?.nome) : "";
     if (!row.local_nome) extra.local_nome = tvLocal(row).replace(/\s·\sguichê\s+\d+$/i, "");
-    return textoVozChamada({ ...row, ...extra });
+    const falado = textoVozChamada({ ...row, ...extra });
+    if (falado) return falado;
   }
   const n = padSenha(row.numero || 0);
   const falado = n.split("").map((d) => TV_DIGITOS[Number(d)] || d).join(" ");
   const pref = row.preferencial ? "P, " : "";
-  if (row.origem === "geral" || !row.tipo_id) return `Senha ${pref}${falado}`;
-  return `Senha ${pref}${falado}, ${tvLocal(row)}`;
+  const base = row.origem === "geral" || !row.tipo_id
+    ? `Senha ${pref}${falado}`
+    : `Senha ${pref}${falado}, ${tvLocal(row)}`;
+  return nome ? `${nome}, ${base}` : base;
 }
 
 function tvAssinaturaVoz(v) {
@@ -266,9 +359,75 @@ function tvVozStatus(msg, erro) {
   el.classList.toggle("erro", !!erro);
 }
 
+function tvPararSpeechResume() {
+  clearInterval(tvSpeechResumeTimer);
+  tvSpeechResumeTimer = 0;
+}
+
+function tvManterSpeechVivo() {
+  tvPararSpeechResume();
+  if (!window.speechSynthesis) return;
+  tvSpeechResumeTimer = setInterval(() => {
+    try {
+      if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.resume();
+      else tvPararSpeechResume();
+    } catch {
+      /* ok */
+    }
+  }, 4000);
+}
+
+function tvArmarVigilanciaFala(seq) {
+  clearTimeout(tvFalaWatch);
+  tvFalaWatch = setTimeout(() => {
+    if (seq !== tvFalaSeq || !tvFalando) return;
+    console.warn("fala da TV travada — liberando fila");
+    tvVozStatus("A fala travou (rede/voz). Seguindo com a próxima e a voz deste aparelho.", true);
+    // Invalida callbacks antigos (onend/onerror) e segue a fila.
+    tvPararFala();
+    tvFalaLivreEm = Date.now();
+    tvTentarFalarProxima();
+  }, TV_FALA_TRAVADA_MS);
+}
+
+function tvComTimeout(promessa, ms, motivo = "timeout") {
+  return new Promise((ok, falhou) => {
+    const t = setTimeout(() => falhou(new Error(motivo)), ms);
+    Promise.resolve(promessa).then(
+      (v) => { clearTimeout(t); ok(v); },
+      (e) => { clearTimeout(t); falhou(e); },
+    );
+  });
+}
+
+function tvVozesCandidatas() {
+  const out = [];
+  const add = (v) => {
+    if (!v?.voiceURI) return;
+    if (out.some((x) => x.voiceURI === v.voiceURI)) return;
+    out.push(v);
+  };
+  add(tvEscolherVoz());
+  add(tvVozGoogleMulher());
+  add(tvVozMulherSistema());
+  tvVozesPt().forEach(add);
+  if (window.speechSynthesis) {
+    (speechSynthesis.getVoices() || [])
+      .filter((v) => /^pt/i.test(v.lang || "") || /portugu|brasil/i.test(tvAssinaturaVoz(v)))
+      .forEach(add);
+    (speechSynthesis.getVoices() || []).forEach(add);
+  }
+  return out;
+}
+
 function tvPararFala() {
   tvFalaSeq += 1;
-  if (window.speechSynthesis && (tvFalando || speechSynthesis.speaking)) speechSynthesis.cancel();
+  clearTimeout(tvFalaWatch);
+  tvFalaWatch = 0;
+  tvPararSpeechResume();
+  if (window.speechSynthesis && (tvFalando || speechSynthesis.speaking || speechSynthesis.pending)) {
+    try { speechSynthesis.cancel(); } catch { /* ok */ }
+  }
   if (tvAudioFonte) {
     try { tvAudioFonte.stop(); } catch { /* já parou */ }
     tvAudioFonte = null;
@@ -324,6 +483,9 @@ function tvTentarFalarProxima() {
 
 function tvFimFala(seq) {
   if (seq !== tvFalaSeq) return;
+  clearTimeout(tvFalaWatch);
+  tvFalaWatch = 0;
+  tvPararSpeechResume();
   tvFalando = false;
   tvMuteYt(false);
   tvFalaLivreEm = Date.now() + tvIntervaloChamadaMs();
@@ -602,21 +764,136 @@ function tvTocarWav(blob, seq) {
   })();
 }
 
-function tvFalarSistema(texto, seq) {
-  if (!window.speechSynthesis) {
-    tvFimFala(seq);
-    return;
+function tvBeepChamada() {
+  try {
+    tvGarantirAudioCtx();
+    if (!tvAudioCtx) return;
+    const agora = tvAudioCtx.currentTime;
+    const o = tvAudioCtx.createOscillator();
+    const g = tvAudioCtx.createGain();
+    o.type = "sine";
+    o.frequency.setValueAtTime(880, agora);
+    g.gain.setValueAtTime(0.0001, agora);
+    g.gain.exponentialRampToValueAtTime(0.12, agora + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, agora + 0.28);
+    o.connect(g).connect(tvAudioCtx.destination);
+    o.start(agora);
+    o.stop(agora + 0.3);
+  } catch {
+    /* sem áudio */
   }
-  const utt = new SpeechSynthesisUtterance(texto);
-  const voz = tvEscolherVoz();
-  if (voz) utt.voice = voz;
-  utt.lang = voz?.lang || "pt-BR";
-  utt.rate = Math.min(1.4, Math.max(0.6, Number(tvCfg.vozRate) || 0.95));
-  utt.volume = Math.min(1, Math.max(0, Number(tvCfg.vozVolume) ?? 1));
-  utt.pitch = 1;
-  utt.onend = () => tvFimFala(seq);
-  utt.onerror = () => tvFimFala(seq);
-  speechSynthesis.speak(utt);
+}
+
+function tvFalarSistema(texto, seq) {
+  return new Promise((ok) => {
+    if (!window.speechSynthesis) {
+      tvBeepChamada();
+      tvFimFala(seq);
+      ok();
+      return;
+    }
+    const candidatas = tvVozesCandidatas();
+    let tentativa = 0;
+    let geracao = 0;
+    const maxTent = Math.max(1, Math.min(5, candidatas.length || 1));
+    let finalizado = false;
+
+    const terminar = () => {
+      if (finalizado) return;
+      finalizado = true;
+      tvPararSpeechResume();
+      tvFimFala(seq);
+      ok();
+    };
+
+    const falarCom = (voz) => {
+      if (finalizado || seq !== tvFalaSeq) {
+        ok();
+        return;
+      }
+      const minha = ++geracao;
+      const utt = new SpeechSynthesisUtterance(String(texto || "Senha"));
+      if (voz) utt.voice = voz;
+      utt.lang = (voz?.lang && /^pt/i.test(voz.lang) ? voz.lang : null) || "pt-BR";
+      utt.rate = Math.min(1.4, Math.max(0.6, Number(tvCfg.vozRate) || 0.95));
+      utt.volume = Math.max(0.3, Math.min(1, Number(tvCfg.vozVolume) ?? 1));
+      utt.pitch = 1;
+
+      const guarda = setTimeout(() => {
+        if (finalizado || minha !== geracao || seq !== tvFalaSeq) return;
+        try {
+          if (speechSynthesis.speaking || speechSynthesis.pending) return;
+        } catch { /* ok */ }
+        // Chrome às vezes engole o speak sem erro — tenta outra voz.
+        if (tentativa + 1 < maxTent) {
+          tentativa += 1;
+          if (tentativa === 1) tvVozStatus("Voz preferida não iniciou. Tentando outra…", true);
+          agendar();
+        } else {
+          tvBeepChamada();
+          terminar();
+        }
+      }, 1600);
+
+      utt.onend = () => {
+        if (finalizado || minha !== geracao || seq !== tvFalaSeq) return;
+        clearTimeout(guarda);
+        terminar();
+      };
+      utt.onerror = (ev) => {
+        if (finalizado || minha !== geracao || seq !== tvFalaSeq) return;
+        const tipo = String(ev?.error || "");
+        // cancel/interrupted = a gente mesmo trocou de tentativa; ignora.
+        if (tipo === "interrupted" || tipo === "canceled") return;
+        clearTimeout(guarda);
+        if (tentativa + 1 < maxTent) {
+          tentativa += 1;
+          if (tentativa === 1) tvVozStatus("Voz preferida falhou. Tentando outra deste aparelho…", true);
+          agendar();
+          return;
+        }
+        tvBeepChamada();
+        terminar();
+      };
+
+      tvManterSpeechVivo();
+      try {
+        speechSynthesis.speak(utt);
+        if (speechSynthesis.paused) speechSynthesis.resume();
+      } catch {
+        clearTimeout(guarda);
+        if (tentativa + 1 < maxTent) {
+          tentativa += 1;
+          agendar();
+        } else {
+          tvBeepChamada();
+          terminar();
+        }
+      }
+    };
+
+    const agendar = () => {
+      if (finalizado || seq !== tvFalaSeq) {
+        ok();
+        return;
+      }
+      // Pequena pausa depois de cancel — senão o Chrome engole a fala.
+      const precisaCancelar = geracao > 0 || speechSynthesis.speaking || speechSynthesis.pending;
+      if (precisaCancelar) {
+        try { speechSynthesis.cancel(); } catch { /* ok */ }
+      }
+      setTimeout(() => falarCom(candidatas[tentativa] || null), precisaCancelar ? 70 : 0);
+    };
+
+    const iniciar = () => agendar();
+    if (!(speechSynthesis.getVoices() || []).length) {
+      const once = () => iniciar();
+      speechSynthesis.addEventListener("voiceschanged", once, { once: true });
+      setTimeout(iniciar, 250);
+    } else {
+      iniciar();
+    }
+  });
 }
 
 async function tvFalarAgora(row) {
@@ -624,25 +901,31 @@ async function tvFalarAgora(row) {
     tvTentarFalarProxima();
     return;
   }
-  tvDestravarVoz();
+  // Só destrava AudioContext aqui. Fala silenciosa no meio da chamada
+  // + cancel() faz o Chrome engolir o áudio.
+  tvGarantirAudioCtx();
   tvPararFala();
   const seq = tvFalaSeq;
   const texto = tvTextoVoz(row);
   tvFalando = true;
   tvMuteYt(true);
+  tvArmarVigilanciaFala(seq);
+  tvBeepChamada();
+
+  // Piper (rede) com timeout curto; se falhar, voz local do aparelho.
   if (tvPiperId()) {
     try {
-      const wav = await tvPiperSintetizar(texto);
+      const wav = await tvComTimeout(tvPiperSintetizar(texto), Math.min(TV_PIPER_TIMEOUT_MS, 6000), "piper_timeout");
       if (seq !== tvFalaSeq) return;
       await tvTocarWav(wav, seq);
       return;
     } catch (err) {
       console.warn("voz piper", err);
-      tvVozStatus("Não deu para carregar a voz neural. Usando a voz deste aparelho.", true);
+      tvVozStatus("Voz neural indisponível. Usando voz deste aparelho.", true);
       if (seq !== tvFalaSeq) return;
     }
   }
-  tvFalarSistema(texto, seq);
+  await tvFalarSistema(texto, seq);
 }
 
 function tvFalar(row) {
@@ -773,8 +1056,20 @@ function tvSair() {
   irAba("geral");
 }
 
+function tvMostrarAvisoSom(ligar) {
+  const el = document.getElementById("tv-som-aviso");
+  if (!el) return;
+  el.classList.toggle("hidden", !ligar);
+}
+
+function tvAtivarSomTv() {
+  tvDestravarVoz();
+  tvMostrarAvisoSom(false);
+}
+
 async function tvEntrar() {
   lerTvCfg();
+  tvSpeechUnlocked = false;
   await tvCarregarImagens();
   if (window.speechSynthesis) speechSynthesis.getVoices();
   tvPrepararVoz();
@@ -894,8 +1189,10 @@ function tvParar() {
   tvPararSlides();
   tvPararRelogio();
   clearInterval(tvImgTimer);
+  clearTimeout(tvFundoTimer);
   tvTimer = 0;
   tvImgTimer = 0;
+  tvFundoTimer = 0;
   clearTimeout(tvAnuncioTimer);
   tvAnuncioTimer = 0;
   tvLimparFilaFala();
@@ -947,11 +1244,17 @@ function tvChegou(row) {
 
 function tvPintarChamada(animar) {
   const num = document.getElementById("tv-numero");
+  const nomeEl = document.getElementById("tv-nome");
   const local = document.getElementById("tv-local");
   const kicker = document.getElementById("tv-kicker");
   const hist = document.getElementById("tv-historico");
   if (!num) return;
   num.textContent = tvAtual ? tvRotulo(tvAtual) : "—";
+  const nomePessoa = tvAtual && tvCfg?.mostrarNome !== false ? tvNomeRequisitante(tvAtual) : "";
+  if (nomeEl) {
+    nomeEl.textContent = nomePessoa || "";
+    nomeEl.classList.toggle("hidden", !nomePessoa);
+  }
   local.textContent = tvAtual ? tvLocal(tvAtual) : "Aguardando chamada";
   if (kicker) kicker.textContent = tvAtual ? "Chamando" : "Painel de senha";
   num.classList.toggle("pref", !!tvAtual?.preferencial);
@@ -1008,15 +1311,29 @@ function tvUsaVideo() {
   return !tvCfg.semVideo;
 }
 
+function tvUsaVideoLocal() {
+  return !!tvCfg.videoLocal;
+}
+
 function tvAplicarFundo() {
   const simbolo = document.querySelector(".tv-fundo-simbolo");
   const video = document.querySelector(".tv-video");
   if (simbolo) simbolo.classList.toggle("hidden", tvUsaVideo());
   if (video) video.classList.toggle("hidden", !tvUsaVideo());
   if (tvUsaVideo()) {
-    if (video && !document.getElementById("tv-yt")) video.innerHTML = '<div id="tv-yt"></div>';
-    tvLigarYoutube();
+    if (tvUsaVideoLocal()) {
+      try { tvYt?.destroy(); } catch { /* player velho */ }
+      tvYt = null;
+      tvYtPronto = false;
+      tvTrocarFundoLocal(false);
+      tvAgendarProximoFundo();
+    } else {
+      clearTimeout(tvFundoTimer);
+      if (video && !document.getElementById("tv-yt")) video.innerHTML = '<div id="tv-yt"></div>';
+      tvLigarYoutube();
+    }
   } else {
+    clearTimeout(tvFundoTimer);
     try { tvYt?.destroy(); } catch { /* player velho */ }
     tvYt = null;
     tvYtPronto = false;
@@ -1060,6 +1377,11 @@ function tvLigarYoutube() {
           if (ev.data === 0) {
             try { ev.target.playVideo(); } catch { /* ignore */ }
           }
+        },
+        onError: () => {
+          // Rede corporativa sem YouTube → cai para vídeo local ou símbolo.
+          tvCfg.videoLocal = true;
+          tvAplicarFundo();
         },
       },
     });
@@ -1256,10 +1578,12 @@ function telaTv() {
         <button type="button" class="btn ghost small" data-tv="sair">Voltar à fila</button>
       </div>
     </header>
+    <button type="button" id="tv-som-aviso" class="tv-som-aviso" data-tv="ativar-som">Clique aqui para ativar o som da TV</button>
     <div class="tv-miolo">
       <div class="tv-chamada">
         <p id="tv-kicker" class="tv-kicker">${atual ? "Chamando" : "Painel de senha"}</p>
         <p id="tv-numero" class="tv-numero${atual?.preferencial ? " pref" : ""}">${escapar(atual ? tvRotulo(atual) : "—")}</p>
+        <p id="tv-nome" class="tv-nome${atual && tvCfg.mostrarNome !== false && tvNomeRequisitante(atual) ? "" : " hidden"}">${escapar(atual && tvCfg.mostrarNome !== false ? tvNomeRequisitante(atual) : "")}</p>
         <p id="tv-local" class="tv-local">${escapar(atual ? tvLocal(atual) : "Aguardando chamada")}</p>
       </div>
       <ol id="tv-historico" class="tv-historico"></ol>
@@ -1309,14 +1633,14 @@ function htmlTvCfg() {
         <div>
           <p class="eyebrow">Esta televisão</p>
           <h2 id="tv-cfg-tit">Configurações da TV</h2>
-          <p class="muted form-dica">Tipos, vídeo e voz deste aparelho só entram depois de <strong>Salvar</strong>. O que ela fala vale para todas as TVs.</p>
+          <p class="muted form-dica">Tipos, vídeo e voz deste aparelho só entram depois de <strong>Salvar</strong>. O que ela fala vale para todas as TVs. Ligar/desligar o painel de cada tipo fica em <strong>Opções → Tipos</strong>.</p>
         </div>
       </div>
       <div class="tv-cfg-corpo">
       <div class="tv-cfg-grid">
         <section>
           <h3>O que esta TV chama</h3>
-          <p class="muted form-dica">Marca o que aparece aqui. Outra TV pode ficar só com Consulta, por exemplo.</p>
+          <p class="muted form-dica">Marca o que aparece aqui. Outra TV pode ficar só com Consulta, por exemplo. Se o tipo estiver com TV desligada em Opções → Tipos, a chamada não chega.</p>
           <div class="tv-checks">
             <label class="chip-check">
               <input id="tv-fonte-geral" type="checkbox" ${cfg.geral ? "checked" : ""}>
@@ -1324,21 +1648,29 @@ function htmlTvCfg() {
             </label>
             ${tiposHtml}
           </div>
+          <label class="chip-check tv-mostrar-nome">
+            <input id="tv-mostrar-nome" type="checkbox" ${cfg.mostrarNome !== false ? "checked" : ""}>
+            <span class="chip-check-ui">Mostrar nome da munícipe no painel</span>
+          </label>
         </section>
         <section>
           <h3>Vídeo de fundo</h3>
-          <p class="muted form-dica">YouTube (padrão sem som) ou só o símbolo, se o vídeo estiver bloqueado.</p>
+          <p class="muted form-dica">Se o YouTube não abre no PC do balcão, use os vídeos locais de natureza (cachoeira, lago, cabana…) em loop, revezando a cada 40 minutos, ou só o símbolo.</p>
           <div class="tv-video-chips">
             <label class="chip-check">
               <input id="tv-sem-video" type="checkbox" ${cfg.semVideo ? "checked" : ""}>
-              <span class="chip-check-ui">Sem vídeo</span>
+              <span class="chip-check-ui">Só símbolo</span>
             </label>
-            <label class="chip-check${cfg.semVideo ? " hidden" : ""}" id="tv-yt-som-chip">
+            <label class="chip-check${cfg.semVideo ? " hidden" : ""}">
+              <input id="tv-video-local" type="checkbox" ${cfg.videoLocal ? "checked" : ""}>
+              <span class="chip-check-ui">Vídeos locais (natureza · 40 min)</span>
+            </label>
+            <label class="chip-check${cfg.semVideo || cfg.videoLocal ? " hidden" : ""}" id="tv-yt-som-chip">
               <input id="tv-yt-som" type="checkbox" ${cfg.youtubeSom ? "checked" : ""}>
-              <span class="chip-check-ui">Som do vídeo</span>
+              <span class="chip-check-ui">Som do YouTube</span>
             </label>
           </div>
-          <div id="tv-yt-campos" class="${cfg.semVideo ? "hidden" : ""}">
+          <div id="tv-yt-campos" class="${cfg.semVideo || cfg.videoLocal ? "hidden" : ""}">
             <label>Link do YouTube
               <span class="tv-yt-url-linha">
                 <input id="tv-yt-url" type="url" value="${escapar(cfg.youtube)}" placeholder="${escapar(TV_YT_PADRAO)}">
@@ -1375,7 +1707,7 @@ function htmlTvCfg() {
             </div>
             <div class="tv-cfg-voz-script">
               <p class="tv-voz-script-tit">O que ela fala</p>
-              <p class="muted form-dica">${typeof ehAdmin === "function" && ehAdmin() ? "Marca <strong>Fala</strong> ou <strong>Não fala</strong> e arrasta a ordem. Em local e atendente, <strong>Fala detalhada</strong> vira a frase longa. Vale para todas as TVs depois de <strong>Salvar</strong>." : "O administrador define o que entra na voz. Aqui só dá para ouvir o exemplo."}</p>
+              <p class="muted form-dica">${typeof ehAdmin === "function" && ehAdmin() ? "Marca <strong>Fala</strong> ou <strong>Não fala</strong> e arrasta a ordem. Inclui <strong>Nome da munícipe</strong>, senha, local, guichê e atendente. Em local e atendente, <strong>Fala detalhada</strong> vira a frase longa. Vale para todas as TVs depois de <strong>Salvar</strong>." : "O administrador define o que entra na voz (incluindo o nome da munícipe). Aqui só dá para ouvir o exemplo."}</p>
               ${typeof htmlVozLista === "function" ? htmlVozLista(typeof configuracoes !== "undefined" ? configuracoes.voz_script : "", { trava: typeof ehAdmin !== "function" || !ehAdmin() }) : ""}
               <p id="cfg-voz-exemplo" class="cfg-exemplo-tit">Exemplo: <strong>${escapar((typeof textoVozExemplo === "function" ? textoVozExemplo(typeof configuracoes !== "undefined" ? configuracoes.voz_script : "") : "") || "—")}</strong></p>
             </div>
@@ -1502,11 +1834,20 @@ function tvAtualizarListaImagens() {
 }
 
 function ligarTv() {
-  tvDestravarVoz();
   tvPintarChamada(false);
   tvAplicarFundo();
   tvLigarSlides();
   tvLigarRelogio();
+  // Chrome bloqueia SpeechSynthesis / AudioContext sem gesto nesta aba.
+  tvMostrarAvisoSom(!tvSpeechUnlocked);
+  document.querySelector("[data-tv=ativar-som]")?.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    tvAtivarSomTv();
+  });
+  document.querySelector(".tv-shell")?.addEventListener("pointerdown", () => {
+    if (!tvSpeechUnlocked) tvAtivarSomTv();
+  }, { once: true });
+  if (tvSpeechUnlocked) tvDestravarVoz();
   document.querySelector("[data-tv=cfg]")?.addEventListener("click", tvAbrirCfg);
   document.querySelector("[data-tv=sair]")?.addEventListener("click", tvSair);
   document.querySelector("[data-tv=cheia]")?.addEventListener("click", () => {
@@ -1563,7 +1904,7 @@ function ligarTvCfg() {
     tvAtualizarListaImagens();
   });
   tvAtualizarListaImagens();
-  ["tv-yt-som", "tv-yt-vol", "tv-voz", "tv-voz-rate", "tv-voz-vol", "tv-intervalo-chamada", "tv-img-seg", "tv-img-dur", "tv-fonte-geral", "tv-sem-video"].forEach((id) => {
+  ["tv-yt-som", "tv-yt-vol", "tv-voz", "tv-voz-rate", "tv-voz-vol", "tv-intervalo-chamada", "tv-img-seg", "tv-img-dur", "tv-fonte-geral", "tv-sem-video", "tv-video-local", "tv-mostrar-nome"].forEach((id) => {
     document.getElementById(id)?.addEventListener("change", () => {
       tvMarcarCfgSuja();
       tvAtualizarCamposVideo();
@@ -1578,27 +1919,41 @@ function ligarTvCfg() {
   if (typeof ligarCfgVozLista === "function") ligarCfgVozLista();
 }
 
-function tvDestravarVoz() {
+function tvGarantirAudioCtx() {
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) {
-      if (!tvAudioCtx) tvAudioCtx = new AC();
-      if (tvAudioCtx.state === "suspended") tvAudioCtx.resume();
-    }
+    if (!AC) return;
+    if (!tvAudioCtx) tvAudioCtx = new AC();
+    if (tvAudioCtx.state === "suspended") tvAudioCtx.resume();
   } catch {
     /* Autoplay ainda bloqueado */
   }
-  if (window.speechSynthesis) {
-    const u = new SpeechSynthesisUtterance(" ");
+}
+
+function tvDestravarVoz() {
+  tvGarantirAudioCtx();
+  if (!window.speechSynthesis || tvSpeechUnlocked) return;
+  tvSpeechUnlocked = true;
+  try {
+    // Uma vez por sessão da TV, após gesto do usuário — não misturar com a fala da senha.
+    const u = new SpeechSynthesisUtterance(".");
     u.volume = 0;
+    u.rate = 2;
+    u.onend = () => {
+      try { speechSynthesis.cancel(); } catch { /* ok */ }
+    };
     speechSynthesis.speak(u);
+  } catch {
+    /* ok */
   }
 }
 
 function tvAtualizarCamposVideo() {
   const sem = !!document.getElementById("tv-sem-video")?.checked;
-  document.getElementById("tv-yt-campos")?.classList.toggle("hidden", sem);
-  document.getElementById("tv-yt-som-chip")?.classList.toggle("hidden", sem);
+  const local = !!document.getElementById("tv-video-local")?.checked;
+  document.getElementById("tv-yt-campos")?.classList.toggle("hidden", sem || local);
+  document.getElementById("tv-yt-som-chip")?.classList.toggle("hidden", sem || local);
+  document.getElementById("tv-video-local")?.closest(".chip-check")?.classList.toggle("hidden", sem);
 }
 
 function tvColetarCfgTela() {
@@ -1609,7 +1964,9 @@ function tvColetarCfgTela() {
   r.geral = !!document.getElementById("tv-fonte-geral")?.checked;
   r.tipos = tiposMarcados;
   r.tiposTodos = !!todos.length && tiposMarcados.length === todos.length;
+  if (document.getElementById("tv-mostrar-nome")) r.mostrarNome = !!document.getElementById("tv-mostrar-nome").checked;
   if (document.getElementById("tv-sem-video")) r.semVideo = !!document.getElementById("tv-sem-video").checked;
+  if (document.getElementById("tv-video-local")) r.videoLocal = !!document.getElementById("tv-video-local").checked;
   const url = document.getElementById("tv-yt-url")?.value.trim();
   if (url) r.youtube = url;
   r.youtubeSom = !!document.getElementById("tv-yt-som")?.checked;
