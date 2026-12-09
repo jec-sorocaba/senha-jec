@@ -2,6 +2,7 @@
 const CHAT_EMOJI = ["😀", "😂", "😍", "👍", "🙏", "👏", "🔥", "❤️", "✅", "⏳", "🚨", "☕", "📌", "👋", "😢", "🎉"];
 const CHAT_ONLINE_MS = 90 * 1000;
 const CHAT_MUTE_KEY = "senha-jec-chat-mute";
+const CHAT_VISTO_PREFIX = "senha-jec-chat-visto:";
 
 let chatAberto = false;
 let chatDestino = null; // null = geral
@@ -69,12 +70,43 @@ function destinoAtual() {
   return chatDestino || "";
 }
 
+function chatChaveVisto() {
+  return sessao?.id ? `${CHAT_VISTO_PREFIX}${sessao.id}` : "";
+}
+
+function chatCarregarVisto() {
+  chatVisto = Object.create(null);
+  const chave = chatChaveVisto();
+  if (!chave) return;
+  try {
+    const bruto = localStorage.getItem(chave);
+    const obj = bruto ? JSON.parse(bruto) : null;
+    if (!obj || typeof obj !== "object") return;
+    for (const [thread, quando] of Object.entries(obj)) {
+      if (typeof quando === "string" && quando) chatVisto[thread] = quando;
+    }
+  } catch {
+    /* ok */
+  }
+}
+
+function chatSalvarVisto() {
+  const chave = chatChaveVisto();
+  if (!chave) return;
+  try {
+    localStorage.setItem(chave, JSON.stringify({ ...chatVisto }));
+  } catch {
+    /* ok */
+  }
+}
+
 function chatMarcarThreadVista(destino) {
   const chave = destino || "";
   const msgs = chatMsgsDaThread(destino);
   const ultima = msgs[msgs.length - 1];
   if (ultima?.created_at) chatVisto[chave] = ultima.created_at;
   else chatVisto[chave] = new Date().toISOString();
+  chatSalvarVisto();
 }
 
 function chatThreadComAlerta() {
@@ -281,6 +313,7 @@ async function chatLimparConversa(destino) {
   const chave = destino || "";
   delete chatVisto[chave];
   delete chatNaoLidasPorThread[chave];
+  chatSalvarVisto();
   chatDestino = destino || null;
   await chatCarregar();
 }
@@ -470,12 +503,8 @@ async function chatCarregar() {
   if (error || !data) return;
   chatTodas = data;
   if (!chatBaselineOk) {
-    for (const m of chatTodas) {
-      const thread = chatThreadDeMsg(m);
-      if (thread == null) continue;
-      const atual = chatVisto[thread] || "";
-      if (String(m.created_at) > String(atual)) chatVisto[thread] = m.created_at;
-    }
+    // Não marca tudo como lido: mensagens recebidas offline precisam alertar no login.
+    // Só arma a base do som para não bipar de novo a cada poll.
     chatBaselineOk = true;
     chatUltimoAlertaId = "";
   }
@@ -532,6 +561,7 @@ function chatLigar() {
   }
   chatGarantirDom();
   document.getElementById("chat-root")?.classList.remove("hidden");
+  if (!chatBaselineOk) chatCarregarVisto();
   chatPresenca();
   chatCarregar();
   clearInterval(chatTimer);
@@ -541,6 +571,7 @@ function chatLigar() {
 }
 
 function chatParar() {
+  chatSalvarVisto();
   clearInterval(chatTimer);
   clearInterval(chatPresencaTimer);
   chatTimer = 0;
