@@ -26,18 +26,17 @@ jobs:
           PY
           )
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
-          # Host direto db.* costuma ser só IPv6; pooler Session Mode tem IPv4.
+          # Host direto db.* costuma ser só IPv6 no Actions; pooler Session Mode resolve em IPv4.
           CONN=""
           for REGION in us-east-2 us-east-1 sa-east-1 us-west-1 us-west-2 eu-west-1; do
             HOST="aws-0-${REGION}.pooler.supabase.com"
-            HOSTADDR=$(dig +short A "$HOST" | head -n1 || true)
-            [ -n "$HOSTADDR" ] || continue
-            CAND="host=$HOST hostaddr=$HOSTADDR port=5432 dbname=postgres user=postgres.${REF} sslmode=require"
-            echo "Tentando pooler $HOST ($HOSTADDR) ..."
-            if psql "$CAND" -v ON_ERROR_STOP=1 -c 'select current_database(), now();'; then
+            CAND="host=$HOST port=5432 dbname=postgres user=postgres.${REF} sslmode=require"
+            echo "Tentando pooler $HOST ..."
+            if psql "$CAND" -v ON_ERROR_STOP=1 -c 'select current_database(), now();' 2>/tmp/psql-try.err; then
               CONN="$CAND"
               break
             fi
+            cat /tmp/psql-try.err || true
           done
           if [ -z "$CONN" ]; then
             echo "Não conectou em nenhum pooler Supabase."
