@@ -27,8 +27,15 @@ jobs:
           )
           export PGPASSWORD="$SUPABASE_DB_PASSWORD"
           HOST="db.${REF}.supabase.co"
-          echo "Conectando em $HOST ..."
-          psql "host=$HOST port=5432 dbname=postgres user=postgres sslmode=require" -v ON_ERROR_STOP=1 -c 'select current_database(), now();'
+          # GitHub Actions às vezes só falha em IPv6; força A/IPv4.
+          HOSTADDR=$(dig +short A "$HOST" | head -n1)
+          if [ -z "$HOSTADDR" ]; then
+            echo "Não resolveu IPv4 de $HOST"
+            exit 1
+          fi
+          CONN="host=$HOST hostaddr=$HOSTADDR port=5432 dbname=postgres user=postgres sslmode=require"
+          echo "Conectando em $HOST ($HOSTADDR) ..."
+          psql "$CONN" -v ON_ERROR_STOP=1 -c 'select current_database(), now();'
           for f in \
             supabase/migrations/20261207180000_finalizar_conta_atendido.sql \
             supabase/migrations/20261207190000_obs_historico.sql \
@@ -38,10 +45,10 @@ jobs:
             supabase/migrations/20261208221000_fix_chamar_finalizar.sql
           do
             echo "==== $f ===="
-            psql "host=$HOST port=5432 dbname=postgres user=postgres sslmode=require" -v ON_ERROR_STOP=1 -f "$f"
+            psql "$CONN" -v ON_ERROR_STOP=1 -f "$f"
           done
           echo "==== ativar Diego Bispo Fernandes ===="
-          psql "host=$HOST port=5432 dbname=postgres user=postgres sslmode=require" -v ON_ERROR_STOP=1 <<'SQL'
+          psql "$CONN" -v ON_ERROR_STOP=1 <<'SQL'
           update operadores
           set ativo = true,
               updated_at = now()
