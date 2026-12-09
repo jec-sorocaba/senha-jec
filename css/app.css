@@ -594,6 +594,25 @@ textarea {
   height: 1.15rem;
   accent-color: var(--dark);
 }
+.cel-botoes-ops {
+  display: grid;
+  grid-template-columns: repeat(5, 7.6rem);
+  gap: 6px;
+  align-items: center;
+  justify-content: end;
+  width: max-content;
+  max-width: 100%;
+  margin-left: auto;
+}
+.cel-botoes-ops .btn {
+  width: 100%;
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ops-lista-topo {
   display: flex;
   align-items: center;
@@ -3279,6 +3298,19 @@ body.tela-tv #chat-root { display: none !important; }
   .table-cartoes .cel-botoes,
   .table-cartoes .cel-barra { display: flex; }
   .table-cartoes .cel-botoes .btn { flex: 1 1 calc(50% - 4px); height: 44px; min-height: 44px; }
+  .table-cartoes .cel-botoes-ops {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    margin-left: 0;
+    justify-content: stretch;
+  }
+  .table-cartoes .cel-botoes-ops .btn {
+    flex: initial;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+  }
   .table-cartoes .cel-barra { padding-top: 8px; }
   .table-cartoes .prod-bar { width: 100%; }
   .tipo-mini { width: 100%; }

@@ -2796,7 +2796,7 @@ function htmlLinhasOperadores() {
     <td data-label="Perfil"><span class="papel-badge ${escapar(o.papel)}">${rotuloPapel(o.papel)}</span></td>
     <td class="meta" data-label="Acesso">${o.ultimo_acesso ? dataHora(o.ultimo_acesso) : "ainda não entrou"}</td>
     <td class="meta" data-label="Quando">${auditoria(o)}</td>
-    <td class="cel-botoes">
+    <td class="cel-botoes cel-botoes-ops">
       <button type="button" class="btn ghost small" data-acao="editar-op" data-id="${o.id}">Editar</button>
       <button type="button" class="btn ghost small" data-acao="papel-op" data-id="${o.id}" data-papel="${escapar(o.papel)}">${o.papel === "admin" ? "Virar operador" : "Virar admin"}</button>
       <button type="button" class="btn ghost small" data-acao="toggle-op" data-id="${o.id}" data-ativo="${o.ativo ? "1" : "0"}">${o.ativo ? "Desativar" : "Ativar"}</button>
