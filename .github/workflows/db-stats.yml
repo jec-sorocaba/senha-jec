@@ -48,8 +48,8 @@ jobs:
                  pg_database_size(current_database()) as db_bytes;
 
           \echo '==== top tabelas ===='
-          select relname as tabela,
-                 n_live_tup as linhas_aprox,
+          select c.relname as tabela,
+                 coalesce(s.n_live_tup, 0) as linhas_aprox,
                  pg_size_pretty(pg_total_relation_size(c.oid)) as total,
                  pg_total_relation_size(c.oid) as bytes
           from pg_class c
