@@ -2026,8 +2026,8 @@ textarea {
   right: 14px;
   bottom: 14px;
   z-index: 85;
-  width: min(600px, calc(100vw - 20px));
-  height: min(520px, calc(100vh - 28px));
+  width: min(760px, calc(100vw - 20px));
+  height: min(560px, calc(100vh - 28px));
   background: #fff;
   color: var(--ink);
   border-radius: 12px;
@@ -2134,7 +2134,7 @@ textarea {
   flex: 1;
 }
 .chat-painel.com-contatos .chat-corpo {
-  grid-template-columns: 176px 1fr;
+  grid-template-columns: 220px 1fr;
 }
 .chat-lado {
   border-right: 1px solid var(--line);
