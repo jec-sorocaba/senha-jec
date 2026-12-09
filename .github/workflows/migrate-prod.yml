@@ -1,0 +1,54 @@
+name: migrate-prod
+
+on:
+  workflow_dispatch:
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar psql
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Aplicar migrations (sem apagar dados) + ativar Diego
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          REF=$(python3 - <<'PY'
+          import os, re
+          u = os.environ["SUPABASE_URL"].strip().rstrip("/")
+          m = re.search(r"https?://([a-z0-9]+)\.supabase\.co", u)
+          if not m:
+              raise SystemExit(f"SUPABASE_URL inválida: {u}")
+          print(m.group(1))
+          PY
+          )
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          HOST="db.${REF}.supabase.co"
+          echo "Conectando em $HOST ..."
+          psql "host=$HOST port=5432 dbname=postgres user=postgres sslmode=require" -v ON_ERROR_STOP=1 -c 'select current_database(), now();'
+          for f in \
+            supabase/migrations/20261207180000_finalizar_conta_atendido.sql \
+            supabase/migrations/20261207190000_obs_historico.sql \
+            supabase/migrations/20261207193000_finalizar_preserva_obs.sql \
+            supabase/migrations/20261207200000_nao_respondeu_so_fila.sql \
+            supabase/migrations/20261208220000_flavia_chama_tv_dispensado_chat.sql \
+            supabase/migrations/20261208221000_fix_chamar_finalizar.sql
+          do
+            echo "==== $f ===="
+            psql "host=$HOST port=5432 dbname=postgres user=postgres sslmode=require" -v ON_ERROR_STOP=1 -f "$f"
+          done
+          echo "==== ativar Diego Bispo Fernandes ===="
+          psql "host=$HOST port=5432 dbname=postgres user=postgres sslmode=require" -v ON_ERROR_STOP=1 <<'SQL'
+          update operadores
+          set ativo = true,
+              updated_at = now()
+          where lower(usuario) = 'diego.bispo'
+             or nome ilike 'Diego Bispo Fernandes%';
+          select usuario, nome, papel, ativo
+          from operadores
+          where lower(usuario) = 'diego.bispo'
+             or nome ilike 'Diego Bispo%';
+          SQL
