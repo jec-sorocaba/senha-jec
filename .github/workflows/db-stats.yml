@@ -1,0 +1,94 @@
+name: db-stats
+
+on:
+  workflow_dispatch:
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar psql
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Estatísticas do banco
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          REF=$(python3 - <<'PY'
+          import os, re
+          u = os.environ["SUPABASE_URL"].strip().rstrip("/")
+          m = re.search(r"https?://([a-z0-9]+)\.supabase\.co", u)
+          if not m:
+              raise SystemExit(f"SUPABASE_URL inválida: {u}")
+          print(m.group(1))
+          PY
+          )
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          CONN=""
+          for REGION in us-east-2 us-east-1 sa-east-1 us-west-1 us-west-2 eu-west-1; do
+            HOST="aws-0-${REGION}.pooler.supabase.com"
+            CAND="host=$HOST port=5432 dbname=postgres user=postgres.${REF} sslmode=require"
+            if psql "$CAND" -v ON_ERROR_STOP=1 -c 'select 1' >/dev/null 2>/tmp/psql-try.err; then
+              CONN="$CAND"
+              echo "Pooler: $HOST"
+              break
+            fi
+          done
+          if [ -z "$CONN" ]; then
+            echo "Não conectou no pooler."
+            cat /tmp/psql-try.err || true
+            exit 1
+          fi
+          psql "$CONN" -v ON_ERROR_STOP=1 <<'SQL'
+          \pset border 2
+          \echo '==== tamanho do banco ===='
+          select pg_size_pretty(pg_database_size(current_database())) as db_size,
+                 pg_database_size(current_database()) as db_bytes;
+
+          \echo '==== top tabelas ===='
+          select relname as tabela,
+                 n_live_tup as linhas_aprox,
+                 pg_size_pretty(pg_total_relation_size(c.oid)) as total,
+                 pg_total_relation_size(c.oid) as bytes
+          from pg_class c
+          join pg_namespace n on n.oid = c.relnamespace
+          left join pg_stat_user_tables s on s.relid = c.oid
+          where n.nspname = 'public' and c.relkind = 'r'
+          order by pg_total_relation_size(c.oid) desc
+          limit 15;
+
+          \echo '==== contagens reais ===='
+          select 'senhas' as tabela, count(*) as linhas from senhas
+          union all select 'chamadas', count(*) from chamadas
+          union all select 'chat_mensagens', count(*) from chat_mensagens
+          union all select 'operadores', count(*) from operadores
+          union all select 'tipos_atendimento', count(*) from tipos_atendimento
+          union all select 'configuracoes', count(*) from configuracoes
+          order by 1;
+
+          \echo '==== janela temporal senhas ===='
+          select min(created_at) as primeira,
+                 max(created_at) as ultima,
+                 count(*) as total,
+                 count(*) filter (where created_at >= now() - interval '7 days') as ultimos_7d,
+                 count(*) filter (where created_at >= now() - interval '30 days') as ultimos_30d,
+                 count(*) filter (where created_at >= date_trunc('day', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo') as hoje
+          from senhas;
+
+          \echo '==== janela temporal chamadas ===='
+          select min(created_at) as primeira,
+                 max(created_at) as ultima,
+                 count(*) as total,
+                 count(*) filter (where created_at >= now() - interval '7 days') as ultimos_7d,
+                 count(*) filter (where created_at >= now() - interval '30 days') as ultimos_30d
+          from chamadas;
+
+          \echo '==== chat ===='
+          select min(created_at) as primeira,
+                 max(created_at) as ultima,
+                 count(*) as total,
+                 count(*) filter (where created_at >= now() - interval '7 days') as ultimos_7d
+          from chat_mensagens;
+          SQL
