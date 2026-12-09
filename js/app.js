@@ -1398,7 +1398,7 @@ function contarTipo(tipoId) {
 function htmlAbasFerramentas() {
   if (ehRelatorio() || ehTv() || !sessao) return "";
   if (aba === "operadores" && ehAdmin()) {
-    return `<button type="button" class="btn primary small" id="btn-op-novo">Novo</button>`;
+    return `<button type="button" class="btn ok" id="btn-op-novo">Novo Usuário</button>`;
   }
   if (aba === "geral") {
     return `${htmlGuicheTipo(tipoGeral())}${barraFiltro()}`;

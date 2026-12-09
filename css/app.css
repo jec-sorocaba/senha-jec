@@ -454,6 +454,11 @@ textarea {
   height: var(--control-h);
   min-height: var(--control-h);
 }
+#btn-op-novo {
+  font-size: 15px;
+  font-weight: 800;
+  padding: 0 16px;
+}
 
 .tab {
   border: 1px solid var(--line);
