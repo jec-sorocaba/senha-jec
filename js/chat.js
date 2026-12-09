@@ -174,10 +174,9 @@ function chatHtmlListaPessoas() {
   const lista = chatOperadoresVisiveis();
   const nGeral = chatNaoLidasPorThread[""] || 0;
   return `<div class="chat-lado-topo">Conversas</div>
-  <p class="chat-lado-dica">Botão direito limpa a conversa</p>
   <ul class="chat-pessoas">
     <li>
-      <button type="button" class="chat-pessoa${chatDestino == null ? " on" : ""}${nGeral ? " tem-nova" : ""}" data-chat-para="" title="Botão direito: limpar conversa">
+      <button type="button" class="chat-pessoa${chatDestino == null ? " on" : ""}${nGeral ? " tem-nova" : ""}" data-chat-para="">
         <span class="chat-dot on"></span>
         <span class="chat-pessoa-nome">Canal geral</span>
         ${nGeral ? `<span class="chat-pessoa-badge">${nGeral > 9 ? "9+" : nGeral}</span>` : ""}
@@ -187,7 +186,7 @@ function chatHtmlListaPessoas() {
       const on = chatOnline(o);
       const n = chatNaoLidasPorThread[o.id] || 0;
       return `<li>
-        <button type="button" class="chat-pessoa${chatDestino === o.id ? " on" : ""}${n ? " tem-nova" : ""}" data-chat-para="${escapar(o.id)}" title="Botão direito: limpar conversa">
+        <button type="button" class="chat-pessoa${chatDestino === o.id ? " on" : ""}${n ? " tem-nova" : ""}" data-chat-para="${escapar(o.id)}">
           <span class="chat-dot${on ? " on" : ""}"></span>
           <span class="chat-pessoa-nome">${escapar(o.nome)}</span>
           <small>${on ? "online" : "offline"}</small>
@@ -196,6 +195,27 @@ function chatHtmlListaPessoas() {
       </li>`;
     }).join("") : `<li class="chat-pessoas-vazio muted">Ninguém mais cadastrado.</li>`}
   </ul>`;
+}
+
+function chatFecharMenuCtx() {
+  document.getElementById("chat-ctx")?.classList.add("hidden");
+}
+
+function chatAbrirMenuCtx(ev, destino) {
+  const menu = document.getElementById("chat-ctx");
+  const item = document.getElementById("chat-ctx-limpar");
+  if (!menu || !item) return;
+  item.dataset.chatLimpar = destino == null ? "" : String(destino);
+  menu.classList.remove("hidden");
+  const pad = 8;
+  const mw = menu.offsetWidth || 180;
+  const mh = menu.offsetHeight || 40;
+  let x = ev.clientX;
+  let y = ev.clientY;
+  if (x + mw > window.innerWidth - pad) x = Math.max(pad, window.innerWidth - mw - pad);
+  if (y + mh > window.innerHeight - pad) y = Math.max(pad, window.innerHeight - mh - pad);
+  menu.style.left = `${x}px`;
+  menu.style.top = `${y}px`;
 }
 
 function chatTituloDestino() {
@@ -240,6 +260,7 @@ async function chatLimparConversa(destino) {
       texto: `Apagar as ${qtd} mensagem(ns) de ${nome}? Isso some para todo mundo.`,
       ok: "Limpar",
       cancelar: "Cancelar",
+      perigo: true,
     })
     : window.confirm(`Apagar as ${qtd} mensagem(ns) de ${nome}?`);
   if (!ok) return;
@@ -266,7 +287,7 @@ async function chatLimparConversa(destino) {
 
 function chatGarantirDom() {
   const velho = document.getElementById("chat-root");
-  if (velho && (velho.querySelector("#chat-btn-contatos") || !velho.querySelector("#chat-btn-mute"))) velho.remove();
+  if (velho && (velho.querySelector("#chat-btn-contatos") || !velho.querySelector("#chat-btn-mute") || !velho.querySelector("#chat-ctx"))) velho.remove();
   if (document.getElementById("chat-root")) return;
   const box = document.createElement("div");
   box.id = "chat-root";
@@ -296,10 +317,23 @@ function chatGarantirDom() {
           </form>
         </div>
       </div>
-    </section>`;
+    </section>
+    <div id="chat-ctx" class="chat-ctx hidden" role="menu" aria-label="Menu da conversa">
+      <button type="button" class="chat-ctx-item" id="chat-ctx-limpar" role="menuitem" data-chat-limpar="">Limpar conversa</button>
+    </div>`;
   document.body.appendChild(box);
   box.addEventListener("click", (ev) => {
     const t = ev.target;
+    const limpar = t.closest?.("#chat-ctx-limpar");
+    if (limpar) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const destino = limpar.getAttribute("data-chat-limpar") || null;
+      chatFecharMenuCtx();
+      chatLimparConversa(destino);
+      return;
+    }
+    if (!t.closest?.("#chat-ctx")) chatFecharMenuCtx();
     if (t.closest?.("#chat-fab")) {
       ev.preventDefault();
       try {
@@ -352,13 +386,19 @@ function chatGarantirDom() {
     ev.preventDefault();
     ev.stopPropagation();
     const destino = pessoa.getAttribute("data-chat-para") || null;
-    chatLimparConversa(destino);
+    chatAbrirMenuCtx(ev, destino);
   });
   document.getElementById("chat-form")?.addEventListener("submit", onChatEnviar);
   if (chatListenersOk) return;
   chatListenersOk = true;
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "Escape" || !chatAberto) return;
+    if (ev.key !== "Escape") return;
+    const ctx = document.getElementById("chat-ctx");
+    if (ctx && !ctx.classList.contains("hidden")) {
+      chatFecharMenuCtx();
+      return;
+    }
+    if (!chatAberto) return;
     if (chatEmojisAbertos) {
       chatEmojisAbertos = false;
       chatAplicarPaineis();
@@ -367,12 +407,17 @@ function chatGarantirDom() {
     chatToggle(false);
   });
   document.addEventListener("pointerdown", (ev) => {
+    const ctx = document.getElementById("chat-ctx");
+    if (ctx && !ctx.classList.contains("hidden") && !ctx.contains(ev.target)) {
+      chatFecharMenuCtx();
+    }
     if (!chatAberto) return;
     const root = document.getElementById("chat-root");
     if (!root || root.contains(ev.target)) return;
     if (ev.target.closest?.("#aviso, .aviso, #sobre, .modal")) return;
     chatToggle(false);
   }, true);
+  document.addEventListener("scroll", chatFecharMenuCtx, true);
 }
 
 function chatPintar() {
@@ -475,6 +520,7 @@ function chatToggle(abrir) {
     return;
   }
   chatEmojisAbertos = false;
+  chatFecharMenuCtx();
   chatAplicarPaineis();
   chatAtualizarBadge();
 }
