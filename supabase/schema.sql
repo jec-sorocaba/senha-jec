@@ -1007,6 +1007,28 @@ begin
 end;
 $$;
 
+create or replace function status_uso_banco()
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  usado bigint := pg_database_size(current_database());
+  limite bigint := 500 * 1024 * 1024;
+  pct numeric;
+begin
+  pct := round((usado::numeric * 100) / nullif(limite, 0), 1);
+  return json_build_object(
+    'bytes', usado,
+    'limite_bytes', limite,
+    'pct', pct,
+    'usado', pg_size_pretty(usado),
+    'limite', pg_size_pretty(limite)
+  );
+end;
+$$;
+
 do $$ begin
   grant execute on function login_operador(text, text) to anon, authenticated;
   grant execute on function criar_operador(text, text, text, text) to anon, authenticated;
@@ -1018,6 +1040,7 @@ do $$ begin
   grant execute on function finalizar_senha(uuid, uuid, uuid, text) to anon, authenticated;
   grant execute on function liberar_senha(uuid, uuid) to anon, authenticated;
   grant execute on function nao_respondeu_senha(uuid, uuid) to anon, authenticated;
+  grant execute on function status_uso_banco() to anon, authenticated;
 exception
   when undefined_function then null;
   when undefined_object then null;

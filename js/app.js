@@ -40,6 +40,9 @@ let carregarTimer = 0;
 let carregarSeq = 0;
 let focarAtenderId = null;
 let avisoPendencia = null;
+let statusBancoCache = null;
+let statusBancoEm = 0;
+let avisoBancoEspacoFeito = false;
 const ORDEM_PROPORCAO = "proporcao";
 const ORDEM_INTERCALAR = "intercalar";
 const ORDEM_PREF_PRIMEIRO = "preferenciais_primeiro";
@@ -356,10 +359,84 @@ function aplicarTopoSessao() {
   document.getElementById("cfg-menu")?.querySelectorAll("[data-cfg]").forEach((btn) => {
     btn.classList.toggle("on", aba === btn.dataset.cfg);
   });
+  if (ehAdmin()) carregarStatusBanco();
+  else {
+    statusBancoCache = null;
+    statusBancoEm = 0;
+    avisoBancoEspacoFeito = false;
+    document.getElementById("cfg-banco")?.classList.add("hidden");
+  }
 }
 
 function ehAdmin() {
   return sessao?.papel === "admin";
+}
+
+function pintarStatusBanco(info) {
+  const box = document.getElementById("cfg-banco");
+  const pctEl = document.getElementById("cfg-banco-pct");
+  const fill = document.getElementById("cfg-banco-fill");
+  const meta = document.getElementById("cfg-banco-meta");
+  const alerta = document.getElementById("cfg-banco-alerta");
+  const barra = document.getElementById("cfg-banco-progress");
+  if (!box || !ehAdmin()) {
+    box?.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  if (!info) {
+    if (pctEl) pctEl.textContent = "—";
+    if (fill) fill.style.width = "0%";
+    if (meta) meta.textContent = "Não deu para medir o uso agora.";
+    alerta?.classList.add("hidden");
+    barra?.classList.remove("aviso", "critico");
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Number(info.pct) || 0));
+  if (pctEl) pctEl.textContent = `${pct.toFixed(pct >= 10 ? 0 : 1).replace(".", ",")}%`;
+  if (fill) fill.style.width = `${pct}%`;
+  if (barra) {
+    barra.setAttribute("aria-valuenow", String(Math.round(pct)));
+    barra.classList.toggle("aviso", pct >= 80 && pct < 95);
+    barra.classList.toggle("critico", pct >= 95);
+  }
+  if (meta) meta.textContent = `${info.usado || "—"} de ${info.limite || "500 MB"}`;
+  const critico = pct >= 95;
+  alerta?.classList.toggle("hidden", !critico);
+  if (critico && !avisoBancoEspacoFeito) {
+    avisoBancoEspacoFeito = true;
+    abrirAviso({
+      titulo: "Espaço do banco",
+      texto: "O uso do banco passou de 95%. Chame o desenvolvedor do sistema para resolver uma possível falta de espaço.",
+      perigo: true,
+    });
+  }
+}
+
+async function carregarStatusBanco({ forcar = false } = {}) {
+  if (!ehAdmin() || !sb) {
+    pintarStatusBanco(null);
+    return null;
+  }
+  const agora = Date.now();
+  if (!forcar && statusBancoCache && agora - statusBancoEm < 5 * 60 * 1000) {
+    pintarStatusBanco(statusBancoCache);
+    return statusBancoCache;
+  }
+  try {
+    const { data, error } = await sb.rpc("status_uso_banco");
+    if (error || !data) {
+      pintarStatusBanco(null);
+      return null;
+    }
+    statusBancoCache = data;
+    statusBancoEm = agora;
+    pintarStatusBanco(data);
+    return data;
+  } catch {
+    pintarStatusBanco(null);
+    return null;
+  }
 }
 
 function operadorDe(id) {
@@ -4109,6 +4186,7 @@ function ligarEventos() {
     const aberto = !cfgMenu.classList.contains("hidden");
     cfgMenu.classList.toggle("hidden", aberto);
     cfgBtn.setAttribute("aria-expanded", String(!aberto));
+    if (!aberto && ehAdmin()) carregarStatusBanco();
   });
   cfgMenu?.addEventListener("click", (ev) => {
     ev.stopPropagation();

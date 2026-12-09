@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=163">
-  <link rel="stylesheet" href="css/tv.css?v=163">
+  <link rel="stylesheet" href="css/app.css?v=164">
+  <link rel="stylesheet" href="css/tv.css?v=164">
 </head>
 <body>
   <div id="setup" class="overlay hidden">
@@ -92,6 +92,17 @@
             <hr class="cfg-sep cfg-admin">
             <button type="button" role="menuitem" data-cfg="relatorio">Relatórios</button>
             <button type="button" role="menuitem" data-acao="ajuda">Como funciona</button>
+            <div id="cfg-banco" class="cfg-banco cfg-admin hidden" aria-live="polite">
+              <div class="cfg-banco-topo">
+                <span>Espaço do banco</span>
+                <strong id="cfg-banco-pct">—</strong>
+              </div>
+              <div class="cfg-banco-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="cfg-banco-progress">
+                <i id="cfg-banco-fill"></i>
+              </div>
+              <p class="cfg-banco-meta" id="cfg-banco-meta">Carregando…</p>
+              <p class="cfg-banco-alerta hidden" id="cfg-banco-alerta">Uso acima de 95%. Chame o desenvolvedor do sistema para resolver uma possível falta de espaço.</p>
+            </div>
           </div>
         </div>
         <button type="button" class="btn ghost" id="btn-sair">Sair</button>
@@ -225,9 +236,9 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4"></script>
   <script src="js/config.js"></script>
-  <script src="js/app.js?v=163"></script>
-  <script src="js/tv.js?v=163"></script>
-  <script src="js/chat.js?v=163"></script>
-  <script src="js/pwa.js?v=163"></script>
+  <script src="js/app.js?v=164"></script>
+  <script src="js/tv.js?v=164"></script>
+  <script src="js/chat.js?v=164"></script>
+  <script src="js/pwa.js?v=164"></script>
 </body>
 </html>

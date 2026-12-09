@@ -217,6 +217,65 @@ body.tela-relatorio .top {
   border: 0;
   background: var(--line);
 }
+.cfg-banco {
+  margin-top: 8px;
+  padding: 10px 10px 8px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+}
+.cfg-banco.hidden { display: none !important; }
+.cfg-banco-topo {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.cfg-banco-topo strong {
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--dark);
+}
+.cfg-banco-barra {
+  height: 8px;
+  border-radius: 999px;
+  background: #e8eef3;
+  overflow: hidden;
+}
+.cfg-banco-barra i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: #19a88b;
+  transition: width 0.25s ease, background 0.2s ease;
+}
+.cfg-banco-barra.aviso i { background: #f5c500; }
+.cfg-banco-barra.critico i { background: #e63030; }
+.cfg-banco-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.cfg-banco-alerta {
+  margin: 0;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: #fff4f4;
+  border: 1px solid #f5c0c0;
+  color: #9b1c1c;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.cfg-banco-alerta.hidden { display: none !important; }
 
 #btn-cfg.on {
   background: rgba(13, 59, 94, 0.1);
