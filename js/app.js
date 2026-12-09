@@ -2764,14 +2764,17 @@ function telaConfiguracoes() {
 }
 
 let operadorEditandoId = null;
+let mostrarOperadoresInativos = false;
 
 function telaOperadores() {
   const editando = operadores.find((o) => o.id === operadorEditandoId) || null;
+  const lista = operadores.filter((o) => mostrarOperadoresInativos || o.ativo || o.id === operadorEditandoId);
+  const qtdInativos = operadores.filter((o) => !o.ativo).length;
   return `<section class="card">
     <h2>Operadores</h2>
     <p class="muted form-dica">${editando
       ? `Editando <strong>${escapar(editando.nome)}</strong>. Deixe a senha em branco para não mudar.`
-      : "Usuário é o primeiro.segundo nome; a senha é o CPF. Administrador não pode ser excluído."}</p>
+      : "Usuário é o primeiro.segundo nome; a senha é o CPF. Administrador não pode ser excluído. Quem já tem histórico some da lista (fica inativo) em vez de apagar."}</p>
     <form id="form-operador" class="form-grid cadastro">
       <input type="hidden" id="op-id" value="${editando ? escapar(editando.id) : ""}">
       <label>Usuário
@@ -2793,12 +2796,18 @@ function telaOperadores() {
       ${editando ? `<button type="button" class="btn ghost" data-acao="cancelar-op">Cancelar</button>` : ""}
     </form>
     <p id="op-erro" class="erro hidden"></p>
+    <div class="ops-lista-topo">
+      <label class="cfg-check">
+        <input id="ops-mostrar-inativos" type="checkbox" ${mostrarOperadoresInativos ? "checked" : ""}>
+        Mostrar inativos${qtdInativos ? ` (${qtdInativos})` : ""}
+      </label>
+    </div>
     <table class="table table-cartoes">
       <thead><tr><th>Pessoa</th><th>Perfil</th><th>Acesso</th><th>Quando</th><th></th></tr></thead>
       <tbody>
-        ${operadores
+        ${lista.length ? lista
           .map(
-            (o) => `<tr class="${o.id === operadorEditandoId ? "editando" : ""}">
+            (o) => `<tr class="${o.id === operadorEditandoId ? "editando" : ""}${o.ativo ? "" : " op-inativo"}">
               <td data-label="Pessoa"><strong>${escapar(o.nome)}</strong><div class="meta">${escapar(o.usuario)}${o.ativo ? "" : " · inativo"}</div></td>
               <td data-label="Perfil"><span class="papel-badge ${escapar(o.papel)}">${rotuloPapel(o.papel)}</span></td>
               <td class="meta" data-label="Acesso">${o.ultimo_acesso ? dataHora(o.ultimo_acesso) : "ainda não entrou"}</td>
@@ -2814,7 +2823,7 @@ function telaOperadores() {
               </td>
             </tr>`
           )
-          .join("")}
+          .join("") : `<tr><td colspan="5" class="muted">${mostrarOperadoresInativos ? "Nenhum operador cadastrado." : "Nenhum operador ativo. Marque Mostrar inativos para ver os desativados."}</td></tr>`}
       </tbody>
     </table>
   </section>`;
@@ -2905,6 +2914,10 @@ function desenhar() {
     }
     app.innerHTML = telaOperadores();
     document.getElementById("form-operador")?.addEventListener("submit", onOperador);
+    document.getElementById("ops-mostrar-inativos")?.addEventListener("change", (ev) => {
+      mostrarOperadoresInativos = !!ev.target.checked;
+      desenhar();
+    });
     return;
   }
   if (aba === "configuracoes") {
@@ -3755,7 +3768,7 @@ async function onAcao(ev) {
     const confirmar = await perguntarConfirmacao({
       titulo: "Excluir operador",
       html: `<p>Excluir <strong>${escapar(op.nome)}</strong>?</p>
-        <p>Se já tiver histórico, a conta só será desativada.</p>`,
+        <p>Se já tiver histórico, a conta fica inativa e some desta lista (dá para ver em Mostrar inativos).</p>`,
       ok: "Excluir",
       cancelar: "Cancelar",
       perigo: true,
@@ -3766,8 +3779,11 @@ async function onAcao(ev) {
       const { error: err2 } = await sb.from("operadores").update({ ativo: false }).eq("id", id);
       if (err2) mostrarErro(err2.message || error.message);
       else {
-        mostrarErro("Não deu para apagar (já tem histórico). A conta foi desativada.");
         await carregar();
+        abrirAviso({
+          titulo: "Operador desativado",
+          texto: `${op.nome} já tinha histórico, então a conta foi desativada e saiu da lista. Marque Mostrar inativos se precisar ver de novo.`,
+        });
       }
       return;
     }

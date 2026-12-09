@@ -594,6 +594,15 @@ textarea {
   height: 1.15rem;
   accent-color: var(--dark);
 }
+.ops-lista-topo {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 8px 0 10px;
+}
+.table tr.op-inativo {
+  opacity: 0.72;
+}
 .cfg-voz-lista {
   list-style: none;
   margin: 8px 0 10px;
