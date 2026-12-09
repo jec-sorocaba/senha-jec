@@ -80,11 +80,11 @@ jobs:
           from senhas;
 
           \echo '==== janela temporal painel_chamadas ===='
-          select min(created_at) as primeira,
-                 max(created_at) as ultima,
+          select min(chamado_em) as primeira,
+                 max(chamado_em) as ultima,
                  count(*) as total,
-                 count(*) filter (where created_at >= now() - interval '7 days') as ultimos_7d,
-                 count(*) filter (where created_at >= now() - interval '30 days') as ultimos_30d
+                 count(*) filter (where chamado_em >= now() - interval '7 days') as ultimos_7d,
+                 count(*) filter (where chamado_em >= now() - interval '30 days') as ultimos_30d
           from painel_chamadas;
 
           \echo '==== chat ===='
