@@ -2023,7 +2023,7 @@ textarea {
   right: 14px;
   bottom: 14px;
   z-index: 85;
-  width: min(520px, calc(100vw - 20px));
+  width: min(600px, calc(100vw - 20px));
   height: min(520px, calc(100vh - 28px));
   background: #fff;
   color: var(--ink);
