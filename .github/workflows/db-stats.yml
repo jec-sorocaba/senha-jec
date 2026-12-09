@@ -93,4 +93,12 @@ jobs:
                  count(*) as total,
                  count(*) filter (where created_at >= now() - interval '7 days') as ultimos_7d
           from chat_mensagens;
+
+          \echo '==== flavia / diego ===='
+          select id, usuario, nome, ativo
+          from operadores
+          where lower(usuario) in ('flavia.abes', 'diego.bispo')
+             or nome ilike '%flavia%'
+             or nome ilike '%diego bispo%'
+          order by usuario;
           SQL

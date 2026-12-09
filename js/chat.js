@@ -18,6 +18,7 @@ let chatListenersOk = false;
 let chatUltimoAlertaId = "";
 let chatAudioCtx = null;
 let chatMudo = localStorage.getItem(CHAT_MUTE_KEY) === "1";
+let chatAguardandoEscolha = false;
 
 function chatOnline(op) {
   if (!op?.online_em) return false;
@@ -267,10 +268,11 @@ function chatAplicarPaineis() {
   chatAtualizarBadge();
 }
 
-function chatAbrirNaThreadComAlerta() {
+function chatAbrirListaComAlertas() {
   chatContarNaoLidas();
-  chatDestino = chatThreadComAlerta();
-  chatMsgs = chatMsgsDaThread(chatDestino);
+  chatAguardandoEscolha = true;
+  chatDestino = null;
+  chatMsgs = [];
 }
 
 async function chatLimparConversa(destino) {
@@ -372,7 +374,7 @@ function chatGarantirDom() {
       try {
         if (chatAudioCtx?.state === "suspended") chatAudioCtx.resume();
       } catch { /* ok */ }
-      if (!chatAberto) chatAbrirNaThreadComAlerta();
+      if (!chatAberto) chatAbrirListaComAlertas();
       chatToggle(!chatAberto);
       return;
     }
@@ -395,6 +397,7 @@ function chatGarantirDom() {
     }
     const pessoa = t.closest?.("[data-chat-para]");
     if (pessoa) {
+      chatAguardandoEscolha = false;
       chatDestino = pessoa.getAttribute("data-chat-para") || null;
       chatMsgs = chatMsgsDaThread(chatDestino);
       chatMarcarThreadVista(chatDestino);
@@ -458,7 +461,22 @@ function chatPintar() {
   const lista = document.getElementById("chat-lista");
   const titulo = document.getElementById("chat-titulo");
   const sub = document.getElementById("chat-subtitulo");
+  const form = document.getElementById("chat-form");
   if (lado) lado.innerHTML = chatHtmlListaPessoas();
+  if (chatAguardandoEscolha) {
+    if (titulo) titulo.textContent = "Conversas";
+    if (sub) sub.textContent = "Toque em quem enviou para ler";
+    if (lista) {
+      const total = chatContarNaoLidas();
+      lista.innerHTML = total
+        ? `<li class="chat-vazio muted">Há ${total} mensagem(ns) nova(s). Escolha a conversa à esquerda — o número fica ao lado do nome.</li>`
+        : `<li class="chat-vazio muted">Escolha uma conversa à esquerda.</li>`;
+    }
+    form?.classList.add("hidden");
+    chatAplicarPaineis();
+    return;
+  }
+  form?.classList.remove("hidden");
   if (titulo) titulo.textContent = chatTituloDestino();
   if (sub) sub.textContent = chatDestino ? "Conversa particular" : "Todos do balcão";
   if (lista) {
@@ -508,9 +526,9 @@ async function chatCarregar() {
     chatBaselineOk = true;
     chatUltimoAlertaId = "";
   }
-  chatMsgs = chatMsgsDaThread(chatDestino);
+  chatMsgs = chatAguardandoEscolha ? [] : chatMsgsDaThread(chatDestino);
   if (chatAberto) {
-    chatMarcarThreadVista(chatDestino);
+    if (!chatAguardandoEscolha) chatMarcarThreadVista(chatDestino);
     chatPintar();
   }
   chatDetectarNovasEAlertar();
@@ -541,6 +559,12 @@ function chatToggle(abrir) {
   document.getElementById("chat-painel")?.classList.toggle("hidden", !chatAberto);
   document.getElementById("chat-fab")?.classList.toggle("hidden", chatAberto);
   if (chatAberto) {
+    if (chatAguardandoEscolha) {
+      chatMsgs = [];
+      chatPintar();
+      chatCarregar();
+      return;
+    }
     chatMsgs = chatMsgsDaThread(chatDestino);
     chatMarcarThreadVista(chatDestino);
     chatPintar();
@@ -549,6 +573,7 @@ function chatToggle(abrir) {
     return;
   }
   chatEmojisAbertos = false;
+  chatAguardandoEscolha = false;
   chatFecharMenuCtx();
   chatAplicarPaineis();
   chatAtualizarBadge();
@@ -577,6 +602,7 @@ function chatParar() {
   chatTimer = 0;
   chatPresencaTimer = 0;
   chatAberto = false;
+  chatAguardandoEscolha = false;
   chatBaselineOk = false;
   chatUltimoAlertaId = "";
   chatTodas = [];
