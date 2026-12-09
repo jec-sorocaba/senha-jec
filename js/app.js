@@ -626,11 +626,16 @@ function resetAvisoBotoes() {
   const ok = document.getElementById("aviso-ok");
   const acoes = document.querySelector(".aviso-acoes");
   if (nao) nao.classList.add("hidden");
-  if (ok) ok.textContent = "Entendi";
+  if (ok) {
+    ok.textContent = "Entendi";
+    ok.classList.remove("stamp");
+    ok.classList.add("primary");
+  }
   acoes?.classList.remove("aviso-duas");
+  document.getElementById("aviso")?.classList.remove("aviso-perigo");
 }
 
-function abrirAviso({ titulo = "Atenção", texto, html, okTexto = "Entendi", cancelarTexto = null } = {}) {
+function abrirAviso({ titulo = "Atenção", texto, html, okTexto = "Entendi", cancelarTexto = null, perigo = false } = {}) {
   const box = document.getElementById("aviso");
   const tit = document.getElementById("aviso-titulo");
   const p = document.getElementById("aviso-texto");
@@ -650,7 +655,12 @@ function abrirAviso({ titulo = "Atenção", texto, html, okTexto = "Entendi", ca
     nao?.classList.add("hidden");
     acoes?.classList.remove("aviso-duas");
   }
-  if (ok) ok.textContent = okTexto;
+  if (ok) {
+    ok.textContent = okTexto;
+    ok.classList.toggle("stamp", !!perigo);
+    ok.classList.toggle("primary", !perigo);
+  }
+  box.classList.toggle("aviso-perigo", !!perigo);
   box.classList.remove("hidden");
   (cancelarTexto ? nao : ok)?.focus();
 }
@@ -661,11 +671,11 @@ function fecharAviso(confirmou = false) {
   resolverAviso(!!confirmou);
 }
 
-function perguntarConfirmacao({ titulo, texto, html, ok = "Confirmar", cancelar = "Cancelar" }) {
+function perguntarConfirmacao({ titulo, texto, html, ok = "Confirmar", cancelar = "Cancelar", perigo = false } = {}) {
   return new Promise((resolve) => {
     resolverAviso(false);
     avisoPendencia = resolve;
-    abrirAviso({ titulo, texto, html, okTexto: ok, cancelarTexto: cancelar });
+    abrirAviso({ titulo, texto, html, okTexto: ok, cancelarTexto: cancelar, perigo });
   });
 }
 
@@ -3742,7 +3752,15 @@ async function onAcao(ev) {
       mostrarErro("Você não pode excluir a própria conta.");
       return;
     }
-    if (!window.confirm(`Excluir o operador ${op.nome}? Se já tiver histórico, a conta só será desativada.`)) return;
+    const confirmar = await perguntarConfirmacao({
+      titulo: "Excluir operador",
+      html: `<p>Excluir <strong>${escapar(op.nome)}</strong>?</p>
+        <p>Se já tiver histórico, a conta só será desativada.</p>`,
+      ok: "Excluir",
+      cancelar: "Cancelar",
+      perigo: true,
+    });
+    if (!confirmar) return;
     const { error } = await sb.from("operadores").delete().eq("id", id);
     if (error) {
       const { error: err2 } = await sb.from("operadores").update({ ativo: false }).eq("id", id);

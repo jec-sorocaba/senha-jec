@@ -1,4 +1,4 @@
-const CACHE = "senha-jec-v155";
+const CACHE = "senha-jec-v156";
 const SHELL = [
   "./",
   "./index.html",

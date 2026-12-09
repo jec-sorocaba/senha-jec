@@ -1862,6 +1862,9 @@ textarea {
   border-top: 3px solid var(--amarelo);
   box-shadow: var(--shadow);
 }
+.aviso-perigo .aviso-card {
+  border-top-color: var(--stamp);
+}
 .aviso-card h2 {
   color: var(--dark);
   font-size: 22px;
