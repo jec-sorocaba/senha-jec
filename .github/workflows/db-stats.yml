@@ -61,9 +61,11 @@ jobs:
 
           \echo '==== contagens reais ===='
           select 'senhas' as tabela, count(*) as linhas from senhas
-          union all select 'chamadas', count(*) from chamadas
+          union all select 'painel_chamadas', count(*) from painel_chamadas
+          union all select 'historico_chamadas', count(*) from historico_chamadas
           union all select 'chat_mensagens', count(*) from chat_mensagens
           union all select 'operadores', count(*) from operadores
+          union all select 'painel_imagens', count(*) from painel_imagens
           union all select 'tipos_atendimento', count(*) from tipos_atendimento
           union all select 'configuracoes', count(*) from configuracoes
           order by 1;
@@ -77,13 +79,13 @@ jobs:
                  count(*) filter (where created_at >= date_trunc('day', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo') as hoje
           from senhas;
 
-          \echo '==== janela temporal chamadas ===='
+          \echo '==== janela temporal painel_chamadas ===='
           select min(created_at) as primeira,
                  max(created_at) as ultima,
                  count(*) as total,
                  count(*) filter (where created_at >= now() - interval '7 days') as ultimos_7d,
                  count(*) filter (where created_at >= now() - interval '30 days') as ultimos_30d
-          from chamadas;
+          from painel_chamadas;
 
           \echo '==== chat ===='
           select min(created_at) as primeira,
