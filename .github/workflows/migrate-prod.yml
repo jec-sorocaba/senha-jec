@@ -48,7 +48,8 @@ jobs:
             supabase/migrations/20261207193000_finalizar_preserva_obs.sql \
             supabase/migrations/20261207200000_nao_respondeu_so_fila.sql \
             supabase/migrations/20261208220000_flavia_chama_tv_dispensado_chat.sql \
-            supabase/migrations/20261208221000_fix_chamar_finalizar.sql
+            supabase/migrations/20261208221000_fix_chamar_finalizar.sql \
+            supabase/migrations/20261209003000_normalizar_operadores_nome_usuario.sql
           do
             echo "==== $f ===="
             psql "$CONN" -v ON_ERROR_STOP=1 -f "$f"

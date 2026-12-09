@@ -2847,8 +2847,8 @@ function abrirModalOperador(id = null) {
   erro?.classList.add("hidden");
   if (erro) erro.textContent = "";
   if (idEl) idEl.value = editando ? editando.id : "";
-  usuario.value = editando?.usuario || "";
-  nome.value = editando?.nome || "";
+  usuario.value = normalizarUsuarioOp(editando?.usuario || "");
+  nome.value = normalizarNomeOp(editando?.nome || "");
   senha.value = "";
   senha.required = !editando;
   senha.placeholder = editando ? "deixe em branco para manter" : "";
@@ -3242,16 +3242,42 @@ async function onTipo(ev) {
   await carregar();
 }
 
+function normalizarUsuarioOp(valor) {
+  return String(valor || "").trim().toLowerCase();
+}
+
+function normalizarNomeOp(valor) {
+  return String(valor || "").trim().toLocaleUpperCase("pt-BR");
+}
+
+function forcarDigitacaoOperador(ev) {
+  const el = ev.target;
+  if (!(el instanceof HTMLInputElement)) return;
+  const inicio = el.selectionStart;
+  const fim = el.selectionEnd;
+  let novo = el.value;
+  if (el.id === "op-usuario") novo = String(el.value || "").toLowerCase();
+  else if (el.id === "op-nome") novo = String(el.value || "").toLocaleUpperCase("pt-BR");
+  else return;
+  if (el.value === novo) return;
+  el.value = novo;
+  if (inicio != null && fim != null) el.setSelectionRange(Math.min(inicio, novo.length), Math.min(fim, novo.length));
+}
+
 async function onOperador(ev) {
   ev.preventDefault();
   const erro = document.getElementById("op-erro");
   if (!erro) return;
   erro.classList.add("hidden");
   const id = document.getElementById("op-id")?.value || operadorEditandoId || "";
-  const usuario = document.getElementById("op-usuario").value.trim().toLowerCase();
-  const nome = document.getElementById("op-nome").value.trim();
+  const usuario = normalizarUsuarioOp(document.getElementById("op-usuario").value);
+  const nome = normalizarNomeOp(document.getElementById("op-nome").value);
   const senha = document.getElementById("op-senha").value.trim();
   const papel = document.getElementById("op-papel")?.value || "operador";
+  const usuarioEl = document.getElementById("op-usuario");
+  const nomeEl = document.getElementById("op-nome");
+  if (usuarioEl) usuarioEl.value = usuario;
+  if (nomeEl) nomeEl.value = nome;
   if (id) {
     const alvo = operadores.find((o) => o.id === id);
     if (alvo?.papel === "admin" && papel !== "admin") {
@@ -4145,6 +4171,8 @@ function ligarEventos() {
     if (ev.target.id === "aviso") fecharAviso(false);
   });
   document.getElementById("form-operador")?.addEventListener("submit", onOperador);
+  document.getElementById("op-usuario")?.addEventListener("input", forcarDigitacaoOperador);
+  document.getElementById("op-nome")?.addEventListener("input", forcarDigitacaoOperador);
   document.getElementById("op-modal-cancelar")?.addEventListener("click", fecharModalOperador);
   document.getElementById("op-modal")?.addEventListener("click", (ev) => {
     if (ev.target.id === "op-modal") fecharModalOperador();

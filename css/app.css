@@ -652,6 +652,12 @@ textarea {
 .form-op-modal select {
   width: 100%;
 }
+.form-op-modal input.op-usuario {
+  text-transform: lowercase;
+}
+.form-op-modal input.op-nome {
+  text-transform: uppercase;
+}
 .form-op-modal .aviso-acoes {
   margin-top: 4px;
 }

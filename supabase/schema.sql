@@ -33,6 +33,23 @@ create table if not exists operadores (
   updated_at timestamptz not null default now()
 );
 
+create or replace function operadores_normalizar()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.usuario := lower(trim(coalesce(new.usuario, '')));
+  new.nome := upper(trim(coalesce(new.nome, '')));
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_operadores_normalizar on operadores;
+create trigger trg_operadores_normalizar
+before insert or update of usuario, nome on operadores
+for each row
+execute function operadores_normalizar();
+
 create table if not exists servicos (
   id uuid primary key default gen_random_uuid(),
   nome text not null,
@@ -398,7 +415,7 @@ declare
   novo operadores%rowtype;
 begin
   insert into operadores (usuario, nome, senha_hash, papel)
-  values (lower(trim(p_usuario)), trim(p_nome), crypt(p_senha, gen_salt('bf')), p_papel)
+  values (lower(trim(p_usuario)), upper(trim(p_nome)), crypt(p_senha, gen_salt('bf')), p_papel)
   returning * into novo;
 
   return json_build_object(
