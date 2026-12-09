@@ -414,7 +414,7 @@ function chatGarantirDom() {
     if (!chatAberto) return;
     const root = document.getElementById("chat-root");
     if (!root || root.contains(ev.target)) return;
-    if (ev.target.closest?.("#aviso, .aviso, #sobre, .modal")) return;
+    if (ev.target.closest?.("#aviso, .aviso, #sobre, #op-modal, .modal")) return;
     chatToggle(false);
   }, true);
   document.addEventListener("scroll", chatFecharMenuCtx, true);

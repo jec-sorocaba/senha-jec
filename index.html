@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=159">
-  <link rel="stylesheet" href="css/tv.css?v=159">
+  <link rel="stylesheet" href="css/app.css?v=160">
+  <link rel="stylesheet" href="css/tv.css?v=160">
 </head>
 <body>
   <div id="setup" class="overlay hidden">
@@ -148,6 +148,36 @@
     </div>
   </div>
 
+  <div id="op-modal" class="overlay overlay-aviso hidden" role="dialog" aria-modal="true" aria-labelledby="op-modal-titulo">
+    <div class="aviso-card op-modal-card">
+      <p class="eyebrow">Senha JEC</p>
+      <h2 id="op-modal-titulo">Novo operador</h2>
+      <form id="form-operador" class="form-op-modal">
+        <input type="hidden" id="op-id" value="">
+        <label>Usuário
+          <input id="op-usuario" required placeholder="primeiro.segundo" autocomplete="off">
+        </label>
+        <label>Nome completo
+          <input id="op-nome" required autocomplete="off">
+        </label>
+        <label>Senha (CPF)
+          <input id="op-senha" required placeholder="" autocomplete="new-password">
+        </label>
+        <label>Perfil
+          <select id="op-papel">
+            <option value="operador">Operador</option>
+            <option value="admin">Administrador</option>
+          </select>
+        </label>
+        <p id="op-erro" class="erro hidden"></p>
+        <div class="aviso-acoes aviso-duas">
+          <button type="button" class="btn ghost" id="op-modal-cancelar">Cancelar</button>
+          <button class="btn primary" type="submit" id="op-modal-salvar">Incluir</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="sobre" class="overlay overlay-aviso overlay-sobre hidden" role="dialog" aria-modal="true" aria-labelledby="sobre-titulo">
     <div class="aviso-card sobre-card">
       <p class="eyebrow">Senha JEC</p>
@@ -195,9 +225,9 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4"></script>
   <script src="js/config.js"></script>
-  <script src="js/app.js?v=159"></script>
-  <script src="js/tv.js?v=159"></script>
-  <script src="js/chat.js?v=159"></script>
-  <script src="js/pwa.js?v=159"></script>
+  <script src="js/app.js?v=160"></script>
+  <script src="js/tv.js?v=160"></script>
+  <script src="js/chat.js?v=160"></script>
+  <script src="js/pwa.js?v=160"></script>
 </body>
 </html>

@@ -294,6 +294,7 @@ function irAba(nova) {
     cfgRascunho = null;
     cfgFeedback = "";
   }
+  if (nova !== "operadores") fecharModalOperador();
   aba = nova;
   sincronizarHash();
   aplicarModoTela();
@@ -1396,6 +1397,9 @@ function contarTipo(tipoId) {
 
 function htmlAbasFerramentas() {
   if (ehRelatorio() || ehTv() || !sessao) return "";
+  if (aba === "operadores" && ehAdmin()) {
+    return `<button type="button" class="btn primary small" id="btn-op-novo">Novo</button>`;
+  }
   if (aba === "geral") {
     return `${htmlGuicheTipo(tipoGeral())}${barraFiltro()}`;
   }
@@ -1420,6 +1424,7 @@ function ligarAbasFerramentas() {
     desenhar();
     restaurarVistaUi();
   });
+  document.getElementById("btn-op-novo")?.addEventListener("click", () => abrirModalOperador(null));
 }
 
 function desenharAbas() {
@@ -2765,66 +2770,110 @@ function telaConfiguracoes() {
 
 let operadorEditandoId = null;
 let mostrarOperadoresInativos = false;
+let buscaOperadores = "";
+
+function operadoresFiltrados() {
+  const q = String(buscaOperadores || "").trim().toLowerCase();
+  return operadores.filter((o) => {
+    if (!(mostrarOperadoresInativos || o.ativo || o.id === operadorEditandoId)) return false;
+    if (!q) return true;
+    const nome = String(o.nome || "").toLowerCase();
+    const usuario = String(o.usuario || "").toLowerCase();
+    return nome.includes(q) || usuario.includes(q);
+  });
+}
+
+function htmlLinhasOperadores() {
+  const lista = operadoresFiltrados();
+  if (!lista.length) {
+    const vazio = buscaOperadores.trim()
+      ? "Nenhum operador bate com a busca."
+      : (mostrarOperadoresInativos ? "Nenhum operador cadastrado." : "Nenhum operador ativo. Marque Mostrar inativos para ver os desativados.");
+    return `<tr><td colspan="5" class="muted">${vazio}</td></tr>`;
+  }
+  return lista.map((o) => `<tr class="${o.id === operadorEditandoId ? "editando" : ""}${o.ativo ? "" : " op-inativo"}">
+    <td data-label="Pessoa"><strong>${escapar(o.nome)}</strong><div class="meta">${escapar(o.usuario)}${o.ativo ? "" : " · inativo"}</div></td>
+    <td data-label="Perfil"><span class="papel-badge ${escapar(o.papel)}">${rotuloPapel(o.papel)}</span></td>
+    <td class="meta" data-label="Acesso">${o.ultimo_acesso ? dataHora(o.ultimo_acesso) : "ainda não entrou"}</td>
+    <td class="meta" data-label="Quando">${auditoria(o)}</td>
+    <td class="cel-botoes">
+      <button type="button" class="btn ghost small" data-acao="editar-op" data-id="${o.id}">Editar</button>
+      <button type="button" class="btn ghost small" data-acao="papel-op" data-id="${o.id}" data-papel="${escapar(o.papel)}">${o.papel === "admin" ? "Virar operador" : "Virar admin"}</button>
+      <button type="button" class="btn ghost small" data-acao="toggle-op" data-id="${o.id}" data-ativo="${o.ativo ? "1" : "0"}">${o.ativo ? "Desativar" : "Ativar"}</button>
+      <button type="button" class="btn ghost small" data-acao="senha-op" data-id="${o.id}">Trocar senha</button>
+      ${o.papel === "admin"
+        ? `<button type="button" class="btn ghost small" disabled title="Administrador não pode ser excluído">Excluir</button>`
+        : `<button type="button" class="btn stamp small" data-acao="excluir-op" data-id="${o.id}">Excluir</button>`}
+    </td>
+  </tr>`).join("");
+}
+
+function atualizarListaOperadores() {
+  const tbody = document.getElementById("ops-tbody");
+  const rotulo = document.getElementById("ops-inativos-rotulo");
+  const qtdInativos = operadores.filter((o) => !o.ativo).length;
+  if (tbody) tbody.innerHTML = htmlLinhasOperadores();
+  if (rotulo) rotulo.textContent = `Mostrar inativos${qtdInativos ? ` (${qtdInativos})` : ""}`;
+}
+
+function fecharModalOperador() {
+  document.getElementById("op-modal")?.classList.add("hidden");
+  operadorEditandoId = null;
+  const form = document.getElementById("form-operador");
+  const erro = document.getElementById("op-erro");
+  form?.reset();
+  const idEl = document.getElementById("op-id");
+  if (idEl) idEl.value = "";
+  erro?.classList.add("hidden");
+  if (erro) erro.textContent = "";
+}
+
+function abrirModalOperador(id = null) {
+  if (!ehAdmin()) return;
+  const box = document.getElementById("op-modal");
+  const form = document.getElementById("form-operador");
+  const tit = document.getElementById("op-modal-titulo");
+  const idEl = document.getElementById("op-id");
+  const usuario = document.getElementById("op-usuario");
+  const nome = document.getElementById("op-nome");
+  const senha = document.getElementById("op-senha");
+  const papel = document.getElementById("op-papel");
+  const btn = document.getElementById("op-modal-salvar");
+  const erro = document.getElementById("op-erro");
+  if (!box || !form || !usuario || !nome || !senha || !papel) return;
+  operadorEditandoId = id || null;
+  const editando = id ? operadores.find((o) => o.id === id) || null : null;
+  form.reset();
+  erro?.classList.add("hidden");
+  if (erro) erro.textContent = "";
+  if (idEl) idEl.value = editando ? editando.id : "";
+  usuario.value = editando?.usuario || "";
+  nome.value = editando?.nome || "";
+  senha.value = "";
+  senha.required = !editando;
+  senha.placeholder = editando ? "deixe em branco para manter" : "";
+  papel.value = editando?.papel === "admin" ? "admin" : "operador";
+  if (tit) tit.textContent = editando ? "Editar operador" : "Novo operador";
+  if (btn) btn.textContent = editando ? "Salvar" : "Incluir";
+  box.classList.remove("hidden");
+  usuario.focus();
+}
 
 function telaOperadores() {
-  const editando = operadores.find((o) => o.id === operadorEditandoId) || null;
-  const lista = operadores.filter((o) => mostrarOperadoresInativos || o.ativo || o.id === operadorEditandoId);
   const qtdInativos = operadores.filter((o) => !o.ativo).length;
   return `<section class="card">
     <h2>Operadores</h2>
-    <p class="muted form-dica">${editando
-      ? `Editando <strong>${escapar(editando.nome)}</strong>. Deixe a senha em branco para não mudar.`
-      : "Usuário é o primeiro.segundo nome; a senha é o CPF. Administrador não pode ser excluído. Quem já tem histórico some da lista (fica inativo) em vez de apagar."}</p>
-    <form id="form-operador" class="form-grid cadastro">
-      <input type="hidden" id="op-id" value="${editando ? escapar(editando.id) : ""}">
-      <label>Usuário
-        <input id="op-usuario" required placeholder="primeiro.segundo" autocomplete="off" value="${editando ? escapar(editando.usuario || "") : ""}">
-      </label>
-      <label>Nome completo
-        <input id="op-nome" required value="${editando ? escapar(editando.nome || "") : ""}">
-      </label>
-      <label>Senha (CPF)
-        <input id="op-senha" ${editando ? "" : "required"} placeholder="${editando ? "deixe em branco para manter" : ""}" autocomplete="new-password">
-      </label>
-      <label>Perfil
-        <select id="op-papel">
-          <option value="operador" ${editando?.papel === "operador" ? "selected" : ""}>Operador</option>
-          <option value="admin" ${editando?.papel === "admin" ? "selected" : ""}>Administrador</option>
-        </select>
-      </label>
-      <button class="btn primary" type="submit">${editando ? "Salvar" : "Incluir"}</button>
-      ${editando ? `<button type="button" class="btn ghost" data-acao="cancelar-op">Cancelar</button>` : ""}
-    </form>
-    <p id="op-erro" class="erro hidden"></p>
+    <p class="muted form-dica">Use <strong>Novo</strong> para cadastrar. Usuário é o primeiro.segundo nome; a senha é o CPF. Administrador não pode ser excluído. Quem já tem histórico some da lista (fica inativo).</p>
     <div class="ops-lista-topo">
-      <label class="cfg-check">
+      <input id="ops-busca" class="ops-busca" type="search" placeholder="Buscar por nome ou usuário…" value="${escapar(buscaOperadores)}" autocomplete="off">
+      <label class="cfg-check ops-inativos-check">
         <input id="ops-mostrar-inativos" type="checkbox" ${mostrarOperadoresInativos ? "checked" : ""}>
-        Mostrar inativos${qtdInativos ? ` (${qtdInativos})` : ""}
+        <span id="ops-inativos-rotulo">Mostrar inativos${qtdInativos ? ` (${qtdInativos})` : ""}</span>
       </label>
     </div>
     <table class="table table-cartoes">
       <thead><tr><th>Pessoa</th><th>Perfil</th><th>Acesso</th><th>Quando</th><th></th></tr></thead>
-      <tbody>
-        ${lista.length ? lista
-          .map(
-            (o) => `<tr class="${o.id === operadorEditandoId ? "editando" : ""}${o.ativo ? "" : " op-inativo"}">
-              <td data-label="Pessoa"><strong>${escapar(o.nome)}</strong><div class="meta">${escapar(o.usuario)}${o.ativo ? "" : " · inativo"}</div></td>
-              <td data-label="Perfil"><span class="papel-badge ${escapar(o.papel)}">${rotuloPapel(o.papel)}</span></td>
-              <td class="meta" data-label="Acesso">${o.ultimo_acesso ? dataHora(o.ultimo_acesso) : "ainda não entrou"}</td>
-              <td class="meta" data-label="Quando">${auditoria(o)}</td>
-              <td class="cel-botoes">
-                <button type="button" class="btn ghost small" data-acao="editar-op" data-id="${o.id}">Editar</button>
-                <button type="button" class="btn ghost small" data-acao="papel-op" data-id="${o.id}" data-papel="${escapar(o.papel)}">${o.papel === "admin" ? "Virar operador" : "Virar admin"}</button>
-                <button type="button" class="btn ghost small" data-acao="toggle-op" data-id="${o.id}" data-ativo="${o.ativo ? "1" : "0"}">${o.ativo ? "Desativar" : "Ativar"}</button>
-                <button type="button" class="btn ghost small" data-acao="senha-op" data-id="${o.id}">Trocar senha</button>
-                ${o.papel === "admin"
-                  ? `<button type="button" class="btn ghost small" disabled title="Administrador não pode ser excluído">Excluir</button>`
-                  : `<button type="button" class="btn stamp small" data-acao="excluir-op" data-id="${o.id}">Excluir</button>`}
-              </td>
-            </tr>`
-          )
-          .join("") : `<tr><td colspan="5" class="muted">${mostrarOperadoresInativos ? "Nenhum operador cadastrado." : "Nenhum operador ativo. Marque Mostrar inativos para ver os desativados."}</td></tr>`}
-      </tbody>
+      <tbody id="ops-tbody">${htmlLinhasOperadores()}</tbody>
     </table>
   </section>`;
 }
@@ -2913,10 +2962,13 @@ function desenhar() {
       return;
     }
     app.innerHTML = telaOperadores();
-    document.getElementById("form-operador")?.addEventListener("submit", onOperador);
     document.getElementById("ops-mostrar-inativos")?.addEventListener("change", (ev) => {
       mostrarOperadoresInativos = !!ev.target.checked;
-      desenhar();
+      atualizarListaOperadores();
+    });
+    document.getElementById("ops-busca")?.addEventListener("input", (ev) => {
+      buscaOperadores = String(ev.target.value || "");
+      atualizarListaOperadores();
     });
     return;
   }
@@ -3193,6 +3245,7 @@ async function onTipo(ev) {
 async function onOperador(ev) {
   ev.preventDefault();
   const erro = document.getElementById("op-erro");
+  if (!erro) return;
   erro.classList.add("hidden");
   const id = document.getElementById("op-id")?.value || operadorEditandoId || "";
   const usuario = document.getElementById("op-usuario").value.trim().toLowerCase();
@@ -3230,7 +3283,6 @@ async function onOperador(ev) {
       localStorage.setItem(SESSAO_KEY, JSON.stringify(sessao));
       preencherQuem();
     }
-    operadorEditandoId = null;
   } else {
     const { data, error } = await sb.rpc("criar_operador", {
       p_usuario: usuario,
@@ -3244,7 +3296,7 @@ async function onOperador(ev) {
       return;
     }
   }
-  ev.target.reset();
+  fecharModalOperador();
   await carregar();
 }
 
@@ -3743,14 +3795,11 @@ async function onAcao(ev) {
   }
   if (acao === "editar-op") {
     if (!ehAdmin()) return;
-    operadorEditandoId = id;
-    desenhar();
-    document.getElementById("op-nome")?.focus();
+    abrirModalOperador(id);
     return;
   }
   if (acao === "cancelar-op") {
-    operadorEditandoId = null;
-    desenhar();
+    fecharModalOperador();
     return;
   }
   if (acao === "excluir-op") {
@@ -4095,6 +4144,11 @@ function ligarEventos() {
   document.getElementById("aviso")?.addEventListener("click", (ev) => {
     if (ev.target.id === "aviso") fecharAviso(false);
   });
+  document.getElementById("form-operador")?.addEventListener("submit", onOperador);
+  document.getElementById("op-modal-cancelar")?.addEventListener("click", fecharModalOperador);
+  document.getElementById("op-modal")?.addEventListener("click", (ev) => {
+    if (ev.target.id === "op-modal") fecharModalOperador();
+  });
   document.getElementById("login-ajuda")?.addEventListener("click", abrirSobre);
   document.getElementById("login-tv")?.addEventListener("click", perguntarAbrirPainelTv);
   document.getElementById("tv-abrir-mesma")?.addEventListener("click", abrirPainelTvNestaAba);
@@ -4111,6 +4165,7 @@ function ligarEventos() {
       fecharAviso();
       fecharSobre();
       fecharPerguntaTv();
+      fecharModalOperador();
       esconderTipHora();
       cfgMenu?.classList.add("hidden");
       cfgBtn?.setAttribute("aria-expanded", "false");

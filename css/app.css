@@ -597,11 +597,44 @@ textarea {
 .ops-lista-topo {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  margin: 8px 0 10px;
+  gap: 12px;
+  margin: 8px 0 12px;
+  flex-wrap: wrap;
+}
+.ops-busca {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: var(--control-h);
+  min-height: var(--control-h);
+  margin: 0;
+}
+.ops-inativos-check {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .table tr.op-inativo {
   opacity: 0.72;
+}
+.op-modal-card {
+  width: min(460px, 100%);
+}
+.form-op-modal {
+  display: grid;
+  gap: 10px;
+}
+.form-op-modal label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.form-op-modal input,
+.form-op-modal select {
+  width: 100%;
+}
+.form-op-modal .aviso-acoes {
+  margin-top: 4px;
 }
 .cfg-voz-lista {
   list-style: none;
